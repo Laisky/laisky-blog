@@ -55,6 +55,21 @@ describe('graphql request helpers', () => {
     });
   });
 
+  test('forwards shared-read cancellation and keeps the query a GET', async () => {
+    const controller = new globalThis.AbortController();
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      Response.json({ data: { BlogPosts: [] } })
+    );
+
+    await expect(
+      graphqlQuery('query { BlogPosts { name } }', undefined, { 'Cache-Control': 'no-cache' }, { signal: controller.signal })
+    ).resolves.toEqual({ BlogPosts: [] });
+    const [, init] = globalThis.fetch.mock.calls[0];
+    expect(init.method).toBe('GET');
+    expect(new globalThis.Headers(init.headers).get('Cache-Control')).toBe('no-cache');
+    expect(init.signal).toBe(controller.signal);
+  });
+
   test('parses mutation responses when GraphQL JSON is returned without a content type', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       data: {
