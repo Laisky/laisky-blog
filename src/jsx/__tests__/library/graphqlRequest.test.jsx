@@ -1,12 +1,7 @@
 // @vitest-environment node
 
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import {
-  graphqlMutation,
-  graphqlQuery,
-  isGraphqlJsonContentType,
-  isJsonExecutionResult,
-} from '../../library/base';
+import { graphqlMutation, graphqlQuery, isGraphqlJsonContentType, isJsonExecutionResult } from '../../library/base';
 
 vi.mock('@laisky/js-utils', () => ({
   default: {
@@ -37,16 +32,21 @@ describe('graphql request helpers', () => {
   });
 
   test('parses query responses when GraphQL JSON is returned as text/plain', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      data: {
-        BlogPosts: [{ name: 'chatgpt' }],
-      },
-    }), {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
-    }));
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            BlogPosts: [{ name: 'chatgpt' }],
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain',
+          },
+        }
+      )
+    );
 
     const result = await graphqlQuery('query { BlogPosts { name } }');
 
@@ -57,9 +57,7 @@ describe('graphql request helpers', () => {
 
   test('forwards shared-read cancellation and keeps the query a GET', async () => {
     const controller = new globalThis.AbortController();
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      Response.json({ data: { BlogPosts: [] } })
-    );
+    globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ data: { BlogPosts: [] } }));
 
     await expect(
       graphqlQuery('query { BlogPosts { name } }', undefined, { 'Cache-Control': 'no-cache' }, { signal: controller.signal })
@@ -71,13 +69,18 @@ describe('graphql request helpers', () => {
   });
 
   test('parses mutation responses when GraphQL JSON is returned without a content type', async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      data: {
-        CreateComment: { id: 'comment-1' },
-      },
-    }), {
-      status: 200,
-    }));
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            CreateComment: { id: 'comment-1' },
+          },
+        }),
+        {
+          status: 200,
+        }
+      )
+    );
 
     const result = await graphqlMutation('mutation { CreateComment { id } }');
 
