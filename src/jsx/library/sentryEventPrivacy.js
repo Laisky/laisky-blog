@@ -1,3 +1,5 @@
+import { trustedAssetPosition, validatePrivacyAssets } from './sentryPrivacyConfig.js';
+
 const ErrorTypes = new Set(['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'TimeoutError']);
 const Operations = new Set(['article_list', 'article_load', 'browser_storage', 'language_preferences', 'storage_subscriber']);
 const Failures = new Set([...ErrorTypes, 'ClientError', 'Other']);
@@ -11,23 +13,11 @@ const Levels = new Set(['fatal', 'error', 'warning', 'info', 'debug', 'log']);
  * @returns {object|null} The sanitized frame, or null for an unrecognized asset.
  */
 const safeFrame = (frame, config) => {
-  for (const candidate of [frame?.abs_path == null ? frame?.filename : frame.abs_path]) {
-    if (typeof candidate !== 'string' || candidate.length > 2048) continue;
-    let url;
-    try {
-      url = new URL(candidate, config.origin);
-    } catch {
-      continue;
-    }
-    if (url.origin !== config.origin || url.username || url.password || !config.assets.has(url.pathname)) continue;
-    const result = { filename: `${config.origin}${url.pathname}`, abs_path: `${config.origin}${url.pathname}` };
-    for (const field of ['lineno', 'colno']) {
-      if (Number.isSafeInteger(frame[field]) && frame[field] >= 0 && frame[field] <= 100000000) result[field] = frame[field];
-    }
-    if (typeof frame.in_app === 'boolean') result.in_app = frame.in_app;
-    return result;
-  }
-  return null;
+  const position = trustedAssetPosition(frame?.abs_path ?? frame?.filename, frame?.lineno, frame?.colno, config);
+  if (!position) return null;
+  const result = { ...position, abs_path: position.filename };
+  if (typeof frame.in_app === 'boolean') result.in_app = frame.in_app;
+  return result;
 };
 
 /**
@@ -35,7 +25,7 @@ const safeFrame = (frame, config) => {
  *
  * @param {object} event - The SDK error event, whose fields are untrusted.
  * @param {object} config - The validated build identity, environment, origin, and asset set.
- * @returns {object} A new error event with sensitive and unknown fields omitted.
+ * @returns {object|null} A diagnostic error event or null; untrusted fields omitted.
  */
 export const sanitizeSentryEvent = (event, config) => {
   const result = { platform: 'javascript', release: config.release, environment: config.environment };
@@ -51,23 +41,24 @@ export const sanitizeSentryEvent = (event, config) => {
   }
   if (Array.isArray(event?.exception?.values)) {
     result.exception = {
-      values: event.exception.values.slice(0, 10).map((exception) => {
+      values: event.exception.values.slice(0, 10).flatMap((exception) => {
         const clean = { type: ErrorTypes.has(exception?.type) ? exception.type : 'Error' };
         if (typeof exception?.mechanism?.handled === 'boolean') {
           clean.mechanism = { type: 'generic', handled: exception.mechanism.handled };
         }
-        if (Array.isArray(exception?.stacktrace?.frames)) {
-          const frames = exception.stacktrace.frames
-            .slice(-100)
-            .map((frame) => safeFrame(frame, config))
-            .filter(Boolean);
-          if (frames.length) clean.stacktrace = { frames };
-        }
-        return clean;
+        if (!Array.isArray(exception?.stacktrace?.frames)) return [];
+        const frames = exception.stacktrace.frames
+          .slice(-100)
+          .map((frame) => safeFrame(frame, config))
+          .filter(Boolean);
+        if (!frames.length) return [];
+        clean.stacktrace = { frames };
+        return [clean];
       }),
     };
+    if (!result.exception.values.length) delete result.exception;
   }
-  return result;
+  return result.tags || result.exception ? result : null;
 };
 
 /**
@@ -96,7 +87,9 @@ const makeGuardedTransport = (factory, options, config) => {
             !Array.isArray(item[1]) &&
             (item[1].type === undefined || item[1].type === 'event' || item[1].type === 'error')
         )
-        .map((item) => [{ type: 'event' }, sanitizeSentryEvent(item[1], config)]);
+        .map((item) => sanitizeSentryEvent(item[1], config))
+        .filter(Boolean)
+        .map((event) => [{ type: 'event' }, event]);
       if (!items.length) return Promise.resolve();
       const headers = {};
       if (typeof envelope[0]?.event_id === 'string' && /^[0-9a-f]{32}$/.test(envelope[0].event_id)) {
@@ -117,35 +110,20 @@ const makeGuardedTransport = (factory, options, config) => {
  */
 export const createOfflineSentryAdapter = (input) => {
   if (
-    !/^[0-9a-f]{40}$/.test(input?.commit || '') ||
-    !/^[0-9a-f]{64}$/.test(input?.build || '') ||
+    typeof input?.commit !== 'string' ||
+    !/^[0-9a-f]{40}$/.test(input.commit) ||
+    input.commit.length !== 40 ||
+    typeof input?.build !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(input.build) ||
+    input.build.length !== 64 ||
     !['production', 'staging', 'development'].includes(input?.environment)
   ) {
     throw new Error('Invalid build identity or environment');
   }
-  let origin;
-  try {
-    const url = new URL(input.origin);
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      throw new Error('Invalid origin');
-    }
-    origin = url.origin;
-  } catch {
-    throw new Error('Invalid origin');
-  }
-  if (
-    !Array.isArray(input.assets) ||
-    input.assets.length === 0 ||
-    input.assets.length > 10000 ||
-    input.assets.some((asset) => typeof asset !== 'string' || !/^\/assets\/[A-Za-z0-9_.-]+\.js$/.test(asset))
-  ) {
-    throw new Error('Invalid build asset list');
-  }
   const config = {
-    release: `blog@${input.commit}+sha256.${input.build}`,
+    release: 'blog@' + input.commit + '+sha256.' + input.build,
     environment: input.environment,
-    origin,
-    assets: new Set(input.assets),
+    ...validatePrivacyAssets(input),
   };
   return (sentry) => {
     const transportFactory = sentry?.makeFetchTransport || sentry?.makeXHRTransport;

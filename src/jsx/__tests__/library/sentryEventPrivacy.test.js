@@ -1,3 +1,4 @@
+import vectors from '../../../../.scripts/fixtures/offline-sentry-config.json';
 import { describe, expect, it, vi } from 'vitest';
 import { createOfflineSentryAdapter, installOfflineSentryAdapter } from '../../library/sentryEventPrivacy.js';
 
@@ -111,7 +112,7 @@ describe('offline Sentry error event adapter', () => {
     expect(result.exception.values[0]).toMatchObject({ type: 'SyntaxError', stacktrace: { frames: [{ lineno: 4, colno: 7 }] } });
   });
 
-  it('rejects foreign, unlisted, malformed or credentialed frame URLs without dropping the event', () => {
+  it('rejects foreign, unlisted, malformed or credentialed frame URLs and drops the diagnostic-empty event', () => {
     const event = initialize().beforeSend({
       exception: {
         values: [
@@ -130,7 +131,7 @@ describe('offline Sentry error event adapter', () => {
         ],
       },
     });
-    expect(event.exception.values).toEqual([{ type: 'Error' }]);
+    expect(event).toBeNull();
   });
 
   it('preserves the inline bundle startup diagnostic only for its exact static pair', () => {
@@ -141,7 +142,7 @@ describe('offline Sentry error event adapter', () => {
       fingerprint: ['blog-failure', 'application_bundle', 'not_started'],
     });
     const rejected = initialize().beforeSend({ tags: { blog_operation: 'application_bundle', blog_failure: 'TypeError' } });
-    expect(rejected.message).toBeUndefined();
+    expect(rejected).toBeNull();
   });
 
   it('does not trust event-supplied release, environment, messages, arbitrary tags or grouping', () => {
@@ -153,11 +154,7 @@ describe('offline Sentry error event adapter', () => {
       tags: { blog_operation: 'TOKEN_CANARY', blog_failure: 'TypeError' },
       fingerprint: ['TOKEN_CANARY'],
     });
-    expect(event).toEqual({
-      platform: 'javascript',
-      release: `blog@${settings.commit}+sha256.${settings.build}`,
-      environment: 'production',
-    });
+    expect(event).toBeNull();
   });
 
   it('validates all build identity and configuration inputs before installation', () => {
@@ -173,6 +170,29 @@ describe('offline Sentry error event adapter', () => {
       expect(() => createOfflineSentryAdapter({ ...settings, ...bad })).toThrow();
   });
 
+  it('matches Python candidate config validation and limits', () => {
+    for (const [origin, accepted] of vectors.origins) {
+      const create = () => createOfflineSentryAdapter({ ...settings, origin });
+      if (accepted) expect(create).not.toThrow();
+      else expect(create).toThrow('Invalid origin');
+    }
+    for (const [paths, accepted] of vectors.relativeAssets) {
+      const assets = Array.isArray(paths) ? paths.map((path) => (typeof path === 'string' ? '/' + path : path)) : paths;
+      const create = () => createOfflineSentryAdapter({ ...settings, assets });
+      if (accepted) expect(create).not.toThrow();
+      else expect(create).toThrow('Invalid build asset list');
+    }
+    const name = 'a'.repeat(vectors.relativePathMax - 'assets/'.length - '.js'.length);
+    expect(() => createOfflineSentryAdapter({ ...settings, assets: ['/assets/' + name + '.js'] })).not.toThrow();
+    expect(() => createOfflineSentryAdapter({ ...settings, assets: ['/assets/' + name + 'a.js'] })).toThrow();
+    const assets = Array.from({ length: vectors.assetCountMax }, (_, index) => '/assets/' + index + '.js');
+    expect(() => createOfflineSentryAdapter({ ...settings, assets })).not.toThrow();
+    expect(() => createOfflineSentryAdapter({ ...settings, assets: [...assets, '/assets/extra.js'] })).toThrow();
+    for (const bad of [{ commit: [settings.commit] }, { build: [settings.build] }]) {
+      expect(() => createOfflineSentryAdapter({ ...settings, ...bad })).toThrow();
+    }
+  });
+
   it('gates non-error envelopes and strips attachments and sensitive envelope headers', async () => {
     const send = vi.fn().mockResolvedValue({ statusCode: 200 });
     const flush = vi.fn().mockResolvedValue(true);
@@ -185,7 +205,9 @@ describe('offline Sentry error event adapter', () => {
     const transport = options.transport({});
     const error = {
       event_id: 'a'.repeat(32),
-      exception: { values: [{ type: 'TypeError', value: 'TOKEN_CANARY' }] },
+      exception: {
+        values: [{ type: 'TypeError', value: 'TOKEN_CANARY', stacktrace: { frames: [{ filename: '/assets/index-123.js', lineno: 1 }] } }],
+      },
       request: { headers: { cookie: 'COOKIE_CANARY' } },
     };
     await transport.send([
@@ -193,6 +215,7 @@ describe('offline Sentry error event adapter', () => {
       [
         [{ type: 'event', extra: 'HEADER_CANARY' }, error],
         [{ type: 'attachment' }, 'ATTACHMENT_CANARY'],
+        [{ type: 'event' }, { exception: { values: [{ type: 'Error' }] }, message: 'EMPTY_CANARY' }],
         [{ type: 'session' }, { did: 'SESSION_CANARY' }],
         [{ type: 'transaction' }, { transaction: 'TRANSACTION_CANARY' }],
         [{ type: 'event' }, { type: 'transaction', transaction: 'DISGUISED_CANARY' }],

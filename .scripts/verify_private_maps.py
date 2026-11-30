@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 
 
@@ -89,6 +90,18 @@ def verify(public, private, repository, qualified_mapless=None):
                     or any(item is not None and not isinstance(item, str) for item in data['sourcesContent'])))):
             raise ValueError('invalid or empty source map')
         records.append({'asset_path_sha256': path_hash, 'sha256': digest(deployed[name]), 'map_sha256': digest(map_path)})
+    checked = subprocess.run(
+        ['node', str(Path(__file__).with_name('verify_offline_map_content.mjs'))],
+        input=json.dumps({
+            'assets': [{'path': str(path), 'kind': path.suffix.lower()[1:]} for path in deployed.values()
+                       if path.suffix.lower() in ('.js', '.mjs', '.cjs', '.css')],
+            'maps': [str(mapped[name]) for name in maps],
+        }), text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    )
+    if checked.returncode == 2:
+        raise ValueError('deployment tree contains a source map directive')
+    if checked.returncode:
+        raise ValueError('invalid or empty source map or unreadable deployment asset')
     return records
 
 

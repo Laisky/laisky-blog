@@ -99,6 +99,24 @@ class VerifyPrivateMapsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unqualified mapless'):
             module.verify(self.public, self.private, self.repo, qualified)
 
+    def test_script_and_stylesheet_map_directives(self):
+        """Reject active map annotations but accept equivalent text inside literals."""
+        for script, css, valid in (
+            ('const message = "//# sourceMappingURL=example";', 'p{content:"/*# sourceMappingURL=example */"}', True),
+            ('console.log(1);\n//# sourceMappingURL=example\n', '', False),
+            ('console.log(1);\n/*# sourceMappingURL=example */', '', False),
+            ('console.log(1);', 'p{}\n/*# sourceMappingURL=example */', False),
+        ):
+            for tree in (self.public, self.private):
+                (tree / self.script).write_text(script)
+                (tree / 'app.css').write_text(css)
+            with self.subTest(script=script, css=css):
+                if valid:
+                    self.assertEqual(len(self.check()), 1)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'source map directive'):
+                        self.check()
+
     def test_reject_invalid_map(self):
         """Reject a map that lacks source positions."""
         for value in [
@@ -106,6 +124,11 @@ class VerifyPrivateMapsTest(unittest.TestCase):
             {'version': 3, 'sources': [1], 'mappings': 'AAAA'},
             {'version': 3, 'sources': ['app.js'], 'mappings': 1},
             {'version': 3, 'sources': ['app.js'], 'mappings': '%%%invalid'},
+            {'version': 3, 'sources': ['app.js'], 'mappings': ';;;'},
+            {'version': 3, 'sources': ['app.js'], 'mappings': 'A;A'},
+            {'version': 3, 'sources': ['app.js'], 'mappings': 'ACAA'},
+            {'version': 3, 'sources': ['app.js'], 'mappings': 'AADA'},
+            {'version': 3, 'sources': ['app.js'], 'mappings': 'AAAAAA'},
             {'version': 3, 'sources': ['app.js'], 'mappings': 'AAAA', 'sourcesContent': []},
         ]:
             (self.private / 'app.js.map').write_text(json.dumps(value))

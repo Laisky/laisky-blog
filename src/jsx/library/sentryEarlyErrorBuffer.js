@@ -1,3 +1,5 @@
+import { trustedAssetPosition, validatePrivacyAssets } from './sentryPrivacyConfig.js';
+
 const ErrorTypes = new Set(['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError']);
 const MaxEarlyErrors = 8;
 
@@ -13,25 +15,7 @@ export const installEarlyErrorBuffer = (target, input) => {
   if (input?.cleanUrl !== true || typeof target?.addEventListener !== 'function' || typeof target?.removeEventListener !== 'function') {
     throw new Error('A clean callback-free URL is required');
   }
-  let origin;
-  try {
-    const url = new URL(input.origin);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      throw new Error('Invalid origin');
-    }
-    origin = url.origin;
-  } catch {
-    throw new Error('Invalid origin');
-  }
-  if (
-    !Array.isArray(input.assets) ||
-    !input.assets.length ||
-    input.assets.length > 10000 ||
-    input.assets.some((asset) => typeof asset !== 'string' || !/^\/assets\/[A-Za-z0-9_.-]+\.js$/.test(asset))
-  ) {
-    throw new Error('Invalid asset list');
-  }
-  const assets = new Set(input.assets);
+  const config = validatePrivacyAssets(input);
   const pending = [];
   const seen = new Set();
   let stopped = false;
@@ -45,17 +29,15 @@ export const installEarlyErrorBuffer = (target, input) => {
    */
   const onError = (event) => {
     try {
-      if (pending.length >= MaxEarlyErrors || typeof event?.filename !== 'string' || event.filename.length > 2048) return;
-      const url = new URL(event.filename, origin);
-      if (url.origin !== origin || url.username || url.password || !assets.has(url.pathname)) return;
-      if (!Number.isSafeInteger(event.lineno) || event.lineno < 1 || event.lineno > 100000000) return;
-      if (!Number.isSafeInteger(event.colno) || event.colno < 0 || event.colno > 100000000) return;
+      if (pending.length >= MaxEarlyErrors) return;
+      const position = trustedAssetPosition(event?.filename, event?.lineno, event?.colno, config);
+      if (!position || position.colno === undefined) return;
+      const { filename, lineno, colno } = position;
       const name = ErrorTypes.has(event.error?.name) ? event.error.name : 'Error';
-      const filename = `${origin}${url.pathname}`;
       const key = `${name}:${filename}:${event.lineno}:${event.colno}`;
       if (seen.has(key)) return;
       seen.add(key);
-      pending.push({ type: name, filename, lineno: event.lineno, colno: event.colno });
+      pending.push({ type: name, filename, lineno, colno });
     } catch {
       // A hostile browser event must not disrupt page startup.
     }
