@@ -1,10 +1,14 @@
 import jsutils from '@laisky/js-utils';
 import { gql } from 'graphql-request';
 import { getUserLanguage, graphqlQuery, isForce, KvKeyPrefixCache } from '../library/base.jsx';
+import { runAsyncWork } from '../library/asyncWork.js';
 import { reportFailure } from '../library/failureReport.js';
 import { getCache, setCache } from '../library/storage.js';
 
 export const PAGE_SIZE = 10;
+const SharedReadDeadlineMs = 15000;
+// A route can do two shared reads plus bounded language and cache operations.
+const RouteDeadlineMs = 45000;
 const inFlight = new Map();
 const cacheWriters = new Map();
 let requestSerial = 0;
@@ -24,6 +28,17 @@ function checkCancellation(request) {
   throw error;
 }
 
+/** readWithDeadline owns transport cancellation for a shared read, independent of any one route. */
+async function readWithDeadline(read) {
+  const controller = new globalThis.AbortController();
+  try {
+    return await runAsyncWork(() => read(controller.signal), { timeoutMs: SharedReadDeadlineMs });
+  } catch (error) {
+    if (error?.name === 'TimeoutError') controller.abort();
+    throw error;
+  }
+}
+
 /** cachedQuery shares equal public reads while preserving legacy cache keys and separating forced refreshes. */
 async function cachedQuery(key, context, read, valid) {
   const flightKey = JSON.stringify([key, context.language, context.force]);
@@ -40,7 +55,7 @@ async function cachedQuery(key, context, read, valid) {
         if (cached != null && valid(cached)) return cached;
       }
       writers.latest = Math.max(writers.latest, serial);
-      const result = await read();
+      const result = await readWithDeadline(read);
       if (!valid(result)) throw new Error('Invalid article-list response');
       // A slow ordinary read must not overwrite a newer forced refresh.
       if (writers.latest === serial) await setCache(cacheKey, result);
@@ -62,7 +77,7 @@ function loadPostInfo(context) {
   return cachedQuery(
     'loadPostInfo',
     context,
-    async () => {
+    async (signal) => {
       const response = await graphqlQuery(
         gql`
           query postinfo {
@@ -72,7 +87,8 @@ function loadPostInfo(context) {
           }
         `,
         undefined,
-        context.headers
+        context.headers,
+        { signal }
       );
       return response?.BlogPostInfo?.total;
     },
@@ -85,7 +101,7 @@ function loadPage(nPage, context) {
   return cachedQuery(
     `loadPage:${context.language}:${nPage}`,
     context,
-    async () => {
+    async (signal) => {
       const response = await graphqlQuery(
         gql`
       query ListBlogPosts {
@@ -97,7 +113,8 @@ function loadPage(nPage, context) {
       }
     `,
         undefined,
-        context.headers
+        context.headers,
+        { signal }
       );
       return response?.BlogPosts;
     },
@@ -114,17 +131,23 @@ export async function loadPageData({ params = {}, request } = {}) {
   const empty = { postsData: [], nPosts: 0, nPage: nPage ?? 0 };
   if (nPage === null) return { ...empty, problem: 'invalid' };
   try {
-    checkCancellation(request);
-    const language = await getUserLanguage();
-    if (!['en_US', 'zh_CN'].includes(language)) throw new Error('Invalid article-list language');
-    const force = Boolean(isForce());
-    const context = { language, force, headers: force ? { 'Cache-Control': 'no-cache' } : undefined };
-    const nPosts = await loadPostInfo(context);
-    checkCancellation(request);
-    if (nPage >= Math.max(1, Math.ceil(nPosts / PAGE_SIZE))) return { ...empty, nPosts, problem: 'not-found' };
-    const postsData = nPosts === 0 ? [] : await loadPage(nPage, context);
-    checkCancellation(request);
-    return { postsData, nPosts, nPage, language };
+    return await runAsyncWork(
+      async () => {
+        checkCancellation(request);
+        const language = await getUserLanguage();
+        checkCancellation(request);
+        if (!['en_US', 'zh_CN'].includes(language)) throw new Error('Invalid article-list language');
+        const force = Boolean(isForce());
+        const context = { language, force, headers: force ? { 'Cache-Control': 'no-cache' } : undefined };
+        const nPosts = await loadPostInfo(context);
+        checkCancellation(request);
+        if (nPage >= Math.max(1, Math.ceil(nPosts / PAGE_SIZE))) return { ...empty, nPosts, problem: 'not-found' };
+        const postsData = nPosts === 0 ? [] : await loadPage(nPage, context);
+        checkCancellation(request);
+        return { postsData, nPosts, nPage, language };
+      },
+      { signal: request?.signal, timeoutMs: RouteDeadlineMs }
+    );
   } catch (error) {
     if (request?.signal?.aborted || error?.name === 'AbortError') throw error;
     // The route UI owns this failure. Never return a transport error containing private URLs or bodies.

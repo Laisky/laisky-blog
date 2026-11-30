@@ -143,7 +143,10 @@
     [["bounded list requests"], "bypasses warm caches on explicit force refresh"],
     [["bounded list requests"], "renders nine articles without calling a detail loader or fetching the page twice"],
     [["bounded list requests"], "shows an owned foreground failure and recovers on one user retry"],
-    [["bounded list requests"], "revalidates language once and ignores late language notifications after unmount"]
+    [["bounded list requests"], "revalidates language once and ignores late language notifications after unmount"],
+    [["bounded list requests"], "lets a reader retry after a stalled count request"],
+    [["bounded list requests"], "lets a reader retry after a stalled page request"],
+    [["bounded list requests"], "cancels one list reader without canceling a shared request"]
   ],
   "pages/failureRecovery.test.jsx": [
     [["owned article recovery"], "shows an accessible transport failure and replaces it after one user retry"],

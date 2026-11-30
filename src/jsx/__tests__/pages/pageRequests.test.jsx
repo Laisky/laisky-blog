@@ -138,6 +138,52 @@ describe('bounded list requests', () => {
     await screen.findByRole('heading', { name: 'Article 0' });
     router.dispose();
   });
+  it.each(['count', 'page'])('lets a reader retry after a stalled %s request', async (step) => {
+    vi.useFakeTimers();
+    try {
+      let firstSignal;
+      graphqlQuery.mockImplementation((query, _variables, _headers, { signal } = {}) => {
+        if (firstSignal === undefined && (query.includes('BlogPostInfo') ? step === 'count' : step === 'page')) {
+          firstSignal = signal;
+          return new Promise(() => {});
+        }
+        return respond(query);
+      });
+      const params = { nPage: '0' };
+      let result;
+      loader({ params }).then((value) => {
+        result = value;
+      });
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(result?.problem).toBe('request');
+      expect(firstSignal?.aborted).toBe(true);
+      graphqlQuery.mockImplementation(respond);
+      await expect(loader({ params })).resolves.toMatchObject({ nPosts: 21 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels one list reader without canceling a shared request', async () => {
+    const cancelledReader = new globalThis.AbortController();
+    let release;
+    graphqlQuery.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    const params = { nPage: '0' };
+    const abandoned = loader({ params, request: { signal: cancelledReader.signal } }).catch((error) => error);
+    const remaining = loader({ params });
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    cancelledReader.abort();
+    await expect(abandoned).resolves.toMatchObject({ name: 'AbortError' });
+    release({ BlogPostInfo: { total: 21 } });
+    await expect(remaining).resolves.toMatchObject({ nPosts: 21 });
+    expect(graphqlQuery).toHaveBeenCalledTimes(2);
+  });
+
   it('revalidates language once and ignores late language notifications after unmount', async () => {
     const router = mountPage();
     await screen.findByRole('heading', { name: 'Article 0' });
