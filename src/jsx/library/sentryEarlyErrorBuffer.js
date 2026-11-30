@@ -1,6 +1,7 @@
 import { trustedAssetPosition, validatePrivacyAssets } from './sentryPrivacyConfig.js';
 
-const ErrorTypes = new Set(['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError']);
+import { classifyEarlyException } from './failureDiagnosticPolicy.js';
+
 const MaxEarlyErrors = 8;
 
 /**
@@ -33,7 +34,7 @@ export const installEarlyErrorBuffer = (target, input) => {
       const position = trustedAssetPosition(event?.filename, event?.lineno, event?.colno, config);
       if (!position || position.colno === undefined) return;
       const { filename, lineno, colno } = position;
-      const name = ErrorTypes.has(event.error?.name) ? event.error.name : 'Error';
+      const name = classifyEarlyException(event.error?.name);
       const key = `${name}:${filename}:${event.lineno}:${event.colno}`;
       if (seen.has(key)) return;
       seen.add(key);

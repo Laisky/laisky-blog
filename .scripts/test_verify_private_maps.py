@@ -117,6 +117,54 @@ class VerifyPrivateMapsTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'source map directive'):
                         self.check()
 
+    def test_coordinate_bounds(self):
+        """Check generated and original positions, including UTF-16 end-of-line columns."""
+        for mappings, content, valid in (
+            (';AAAA', None, False),
+            ('gBAAA', None, False),
+            ('AAAA,gB', None, False),
+            ('AACA', 'single line', False),
+            ('AAAG', '😀', False),
+            ('AAAA;GAAE,C', '😀', True),
+            ('AAAA;GAAE,E', '😀', False),
+        ):
+            source = 'console.log(1)' if mappings in (';AAAA', 'gBAAA', 'AAAA,gB') else '/*a*/\r\n"😀"'
+            for tree in (self.public, self.private):
+                (tree / self.script).write_bytes(source.encode('utf-8'))
+            data = {'version': 3, 'sources': ['private.js'], 'mappings': mappings}
+            if content is not None:
+                data['sourcesContent'] = [content]
+            (self.private / 'app.js.map').write_text(json.dumps(data))
+            with self.subTest(mappings=mappings):
+                if valid:
+                    self.assertEqual(len(self.check()), 1)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'invalid or empty'):
+                        self.check()
+
+    def test_unexpected_executables_and_map_suffixes(self):
+        """Reject alternative script extensions in either tree and exposed map variants."""
+        for tree, name in ((self.public, 'extra.mjs'), (self.private, 'extra.cJs'),
+                           (self.public, 'extra.JS'), (self.public, 'asset.js.MAP'),
+                           (self.public, 'asset.sourcemap')):
+            path = tree / name
+            path.write_text('export {}')
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.check()
+            path.unlink()
+
+    def test_inline_html_annotations(self):
+        """Only active script annotations should be rejected."""
+        path = self.public / 'index.html'
+        path.write_text('<script type="application/json">{"str":"//# sourceMappingURL=private"}</script>'
+                        '<script type="text/javascript; charset=utf-8">//# sourceMappingURL=inert</script>'
+                        '<script>const benign = "/*# sourceMappingURL=private */";</script>')
+        self.assertEqual(len(self.check()), 1)
+        for kind in ('', ' type="module"', ' type=" text/javascript "'):
+            path.write_text('<script' + kind + '>\n//# sourceMappingURL=private\n</script>')
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'source map directive'):
+                self.check()
+
     def test_reject_invalid_map(self):
         """Reject a map that lacks source positions."""
         for value in [

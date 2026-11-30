@@ -31,6 +31,40 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reviewed allowlist'):
             create_config(self.records, self.paths, ['assets/a.js'], *self.args)
 
+    def test_build_receipt_contract(self):
+        """Candidate and qualified evidence must not be confused with a verified rollout."""
+        from create_offline_sentry_config import describe_candidate
+
+        records = [dict(record, map_sha256='e' * 64) for record in self.records]
+        config = create_config(records, self.paths, self.paths, *self.args)
+        image = 'sha256:' + 'f' * 64
+        platform = 'linux/amd64'
+        receipt = {'version': 1, 'commit': config['commit'], 'environment': config['environment'],
+                   'image_digest': image, 'platform': platform,
+                   'scripts': [dict(path=path, sha256=record['sha256'], map_sha256=record['map_sha256'])
+                               for path, record in zip(self.paths, records)]}
+        self.assertEqual(describe_candidate(config, records)['status'], 'unqualified-candidate')
+        expected = describe_candidate(config, records, receipt, image, platform)
+        self.assertEqual(expected['status'], 'build-qualified-candidate')
+        self.assertEqual(expected['image_digest'], image)
+        self.assertEqual(expected, describe_candidate(config, records, dict(receipt, scripts=receipt['scripts'][::-1]),
+                                                      image, platform))
+        for mismatch in (dict(receipt, commit='d' * 40), dict(receipt, image_digest='sha256:' + '0' * 64),
+                         dict(receipt, environment='production'), dict(receipt, platform='linux/arm64'),
+                         dict(receipt, scripts=receipt['scripts'][:-1]),
+                         dict(receipt, scripts=[dict(receipt['scripts'][0], map_sha256=None), receipt['scripts'][1]]),
+                         dict(receipt, scripts=[dict(receipt['scripts'][0], sha256='0' * 64), receipt['scripts'][1]]),
+                         dict(receipt, scripts=[dict(receipt['scripts'][0], path='assets/c.js'), receipt['scripts'][1]])):
+            with self.subTest(mismatch=mismatch), self.assertRaises(ValueError):
+                describe_candidate(config, records, mismatch, image, platform)
+        with self.assertRaises(ValueError):
+            describe_candidate(config, records, receipt)
+        with self.assertRaises(ValueError):
+            describe_candidate(config, records, None, image, platform)
+        renamed = ['assets/c.js', self.paths[1]]
+        renamed_records = [dict(records[0], asset_path_sha256=hashlib.sha256(renamed[0].encode()).hexdigest()), records[1]]
+        self.assertNotEqual(config['build'], create_config(renamed_records, renamed, renamed, *self.args)['build'])
+
     def test_shared_browser_vectors(self):
         """Match browser acceptance and resource limits using the same fixture."""
         vectors = json.loads(Path(__file__).with_name('fixtures').joinpath('offline-sentry-config.json').read_text())

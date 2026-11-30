@@ -1,8 +1,7 @@
 import { trustedAssetPosition, validatePrivacyAssets } from './sentryPrivacyConfig.js';
 
-const ErrorTypes = new Set(['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError', 'TimeoutError']);
-const Operations = new Set(['article_list', 'article_load', 'browser_storage', 'language_preferences', 'storage_subscriber']);
-const Failures = new Set([...ErrorTypes, 'ClientError', 'Other']);
+import { classifySentryException, handledDiagnostic } from './failureDiagnosticPolicy.js';
+
 const Levels = new Set(['fatal', 'error', 'warning', 'info', 'debug', 'log']);
 
 /**
@@ -32,17 +31,12 @@ export const sanitizeSentryEvent = (event, config) => {
   if (typeof event?.event_id === 'string' && /^[0-9a-f]{32}$/.test(event.event_id)) result.event_id = event.event_id;
   if (typeof event?.timestamp === 'number' && Number.isFinite(event.timestamp)) result.timestamp = event.timestamp;
   if (Levels.has(event?.level)) result.level = event.level;
-  const operation = event?.tags?.blog_operation;
-  const failure = event?.tags?.blog_failure;
-  if ((Operations.has(operation) && Failures.has(failure)) || (operation === 'application_bundle' && failure === 'not_started')) {
-    result.message = `${operation} failed (${failure})`;
-    result.tags = { blog_operation: operation, blog_failure: failure };
-    result.fingerprint = ['blog-failure', operation, failure];
-  }
+  const diagnostic = handledDiagnostic(event?.tags?.blog_operation, event?.tags?.blog_failure);
+  if (diagnostic) Object.assign(result, diagnostic);
   if (Array.isArray(event?.exception?.values)) {
     result.exception = {
       values: event.exception.values.slice(0, 10).flatMap((exception) => {
-        const clean = { type: ErrorTypes.has(exception?.type) ? exception.type : 'Error' };
+        const clean = { type: classifySentryException(exception?.type) };
         if (typeof exception?.mechanism?.handled === 'boolean') {
           clean.mechanism = { type: 'generic', handled: exception.mechanism.handled };
         }

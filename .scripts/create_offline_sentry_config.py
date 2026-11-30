@@ -67,6 +67,35 @@ def create_config(records, asset_paths, approved_paths, commit, environment, ori
             'origin': origin, 'assets': ['/' + name for name, _ in entries]}
 
 
+def describe_candidate(config, records, receipt=None, image_digest=None, platform=None):
+    """Match independently trusted build evidence; never attest the running deployment."""
+    if receipt is None and image_digest is None and platform is None:
+        return {'status': 'unqualified-candidate', 'config': config}
+    if (not isinstance(image_digest, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', image_digest)
+            or not isinstance(platform, str) or not re.fullmatch(r'linux/(amd64|arm64)(/v[0-9]+)?', platform)
+            or not isinstance(receipt, dict) or type(receipt.get('version')) is not int
+            or receipt['version'] != 1 or receipt.get('image_digest') != image_digest
+            or receipt.get('platform') != platform or receipt.get('commit') != config['commit']
+            or receipt.get('environment') != config['environment']):
+        raise ValueError('invalid or inconsistent build receipt identity')
+    by_path_hash = {record['asset_path_sha256']: record for record in records}
+    expected = []
+    for public_path in config['assets']:
+        path = public_path[1:]
+        record = by_path_hash[hashlib.sha256(path.encode('utf-8')).hexdigest()]
+        map_hash = record['map_sha256']
+        if map_hash is not None and (not isinstance(map_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', map_hash)):
+            raise ValueError('invalid map evidence')
+        expected.append({'path': path, 'sha256': record['sha256'], 'map_sha256': map_hash})
+    observed = receipt.get('scripts')
+    if (not isinstance(observed, list) or len(observed) != len(expected)
+            or not all(isinstance(entry, dict) and isinstance(entry.get('path'), str) for entry in observed)
+            or sorted(observed, key=lambda entry: entry['path']) != expected):
+        raise ValueError('build receipt does not match exact script and map evidence')
+    return {'status': 'build-qualified-candidate', 'config': config, 'image_digest': image_digest,
+            'platform': platform}
+
+
 class PrivateArgumentParser(argparse.ArgumentParser):
     """Report bad command syntax without echoing potentially private arguments."""
 
@@ -85,11 +114,21 @@ def main():
     parser.add_argument('--commit', required=True)
     parser.add_argument('--environment', required=True)
     parser.add_argument('--origin', required=True)
+    parser.add_argument('--build-receipt', type=Path, help='independently trusted build receipt JSON')
+    parser.add_argument('--image-digest', help='immutable digest from the existing verified build pipeline')
+    parser.add_argument('--platform', help='platform selected from the immutable OCI image')
     args = parser.parse_args()
     try:
         records = verify(args.deployment, args.private_build, Path(__file__).resolve().parent.parent)
-        print(json.dumps(create_config(records, [name for name in files(args.deployment).keys() if name.endswith('.js')],
-                                       json.loads(args.approved_assets.read_text(encoding='utf-8')), args.commit, args.environment, args.origin), indent=2))
+        config = create_config(records, [name for name in files(args.deployment) if name.endswith('.js')],
+                               json.loads(args.approved_assets.read_text(encoding='utf-8')),
+                               args.commit, args.environment, args.origin)
+        receipt = None
+        if args.build_receipt is not None:
+            receipt = json.loads(args.build_receipt.read_text(encoding='utf-8'))
+            if not isinstance(receipt, dict):
+                raise ValueError('build receipt must be an object')
+        print(json.dumps(describe_candidate(config, records, receipt, args.image_digest, args.platform), indent=2))
     except (OSError, ValueError, TypeError, KeyError):
         parser.exit(1, 'Configuration rejected: check build trees, input metadata, and reviewed asset list\n')
 

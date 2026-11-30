@@ -2,6 +2,7 @@
 """Verify an offline hidden-map build against the exact deployable assets."""
 
 import argparse
+from html.parser import HTMLParser
 import hashlib
 import json
 import re
@@ -31,6 +32,58 @@ QUALIFIED_MAPLESS = {
 }
 
 
+JS_MIME_TYPES = {
+    'application/ecmascript', 'application/javascript', 'application/x-ecmascript',
+    'application/x-javascript', 'text/ecmascript', 'text/javascript', 'text/jscript',
+    'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
+    *(f'text/javascript1.{version}' for version in range(6)),
+}
+
+
+class InlineScripts(HTMLParser):
+    """Extract executable inline scripts, not JSON/import maps or external-script bodies."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.source = None
+        self.scripts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != 'script':
+            return
+        # HTML ignores duplicate attributes after the first.
+        values = dict(reversed(attrs))
+        kind = (values.get('type') or '').strip(' \t\n\r\f').lower()
+        if 'type' not in values and values.get('language'):
+            kind = 'text/' + values['language'].strip().lower()
+        if 'src' not in values and (kind in ('', 'module') or kind in JS_MIME_TYPES):
+            self.source = []
+
+    def handle_data(self, data):
+        if self.source is not None:
+            self.source.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'script' and self.source is not None:
+            self.scripts.append(''.join(self.source))
+            self.source = None
+
+
+def deployed_annotations(deployed):
+    """Pass deployable JS/CSS and executable HTML script bodies to the comment parser."""
+    assets = []
+    for path in deployed.values():
+        suffix = path.suffix.lower()
+        if suffix in ('.js', '.css'):
+            assets.append({'path': str(path), 'kind': suffix[1:]})
+        elif suffix in ('.html', '.htm'):
+            parser = InlineScripts()
+            parser.feed(path.read_text(encoding='utf-8'))
+            parser.close()
+            assets.extend({'source': source, 'kind': 'js'} for source in parser.scripts)
+    return assets
+
+
 def files(root):
     """Return regular files by relative path, rejecting links that could escape the tree."""
     result = {}
@@ -58,8 +111,11 @@ def verify(public, private, repository, qualified_mapless=None):
     if qualified_mapless is None:
         qualified_mapless = QUALIFIED_MAPLESS
     deployed, mapped = files(public), files(private)
-    if any(name.endswith('.map') for name in deployed):
+    if any(name.lower().endswith(('.map', '.sourcemap')) for name in deployed):
         raise ValueError('deployment tree contains a source map')
+    if any(name.lower().endswith(('.js', '.mjs', '.cjs')) and not name.endswith('.js')
+           for tree in (deployed, mapped) for name in tree):
+        raise ValueError('unsupported JavaScript extension in build tree')
     scripts = sorted(name for name in deployed if name.endswith('.js'))
     if not scripts:
         raise ValueError('deployment tree contains no JavaScript assets')
@@ -93,9 +149,8 @@ def verify(public, private, repository, qualified_mapless=None):
     checked = subprocess.run(
         ['node', str(Path(__file__).with_name('verify_offline_map_content.mjs'))],
         input=json.dumps({
-            'assets': [{'path': str(path), 'kind': path.suffix.lower()[1:]} for path in deployed.values()
-                       if path.suffix.lower() in ('.js', '.mjs', '.cjs', '.css')],
-            'maps': [str(mapped[name]) for name in maps],
+            'assets': deployed_annotations(deployed),
+            'maps': [{'path': str(mapped[name]), 'generatedPath': str(deployed[name[:-4]])} for name in maps],
         }), text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
     )
     if checked.returncode == 2:

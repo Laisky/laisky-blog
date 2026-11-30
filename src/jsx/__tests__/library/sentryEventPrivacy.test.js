@@ -2,6 +2,8 @@ import vectors from '../../../../.scripts/fixtures/offline-sentry-config.json';
 import { describe, expect, it, vi } from 'vitest';
 import { createOfflineSentryAdapter, installOfflineSentryAdapter } from '../../library/sentryEventPrivacy.js';
 
+import { reportFailure } from '../../library/failureReport.js';
+
 const settings = {
   commit: 'a'.repeat(40),
   build: 'b'.repeat(64),
@@ -233,6 +235,66 @@ describe('offline Sentry error event adapter', () => {
     expect(send).toHaveBeenCalledOnce();
     expect(await transport.flush(123)).toBe(true);
     expect(flush).toHaveBeenCalledWith(123);
+  });
+
+  it('preserves every handled reporter category and level through the adapter and guarded transport', async () => {
+    const send = vi.fn().mockResolvedValue({ statusCode: 200 });
+    const sentry = { init: vi.fn(), makeFetchTransport: () => ({ send, flush: vi.fn() }), captureMessage: vi.fn() };
+    const original = window.Sentry;
+    window.Sentry = sentry;
+    try {
+      createOfflineSentryAdapter(settings)(sentry);
+      const options = sentry.init.mock.calls[0][0];
+      const transport = options.transport({});
+      const categories = [
+        ...['Error', 'RangeError', 'SyntaxError', 'TimeoutError', 'TypeError'].map((name) => [name, { name }]),
+        ['ClientError', { response: { body: 'CANARY' } }],
+        ['Other', { name: 'ReferenceError' }],
+      ];
+      for (const op of ['article_list', 'article_load', 'browser_storage', 'language_preferences', 'storage_subscriber']) {
+        for (const [category, error] of categories) {
+          for (const level of ['error', 'warning']) {
+            reportFailure(op, { ...error, message: 'CANARY' }, level);
+            const [message, context] = sentry.captureMessage.mock.lastCall;
+            const event = {
+              message,
+              ...context,
+              request: { url: 'https://blog.example/?CANARY' },
+              user: { id: 'CANARY' },
+            };
+            const expected = {
+              message: op + ' failed (' + category + ')',
+              level,
+              tags: { blog_operation: op, blog_failure: category },
+              fingerprint: ['blog-failure', op, category],
+            };
+            const sanitized = options.beforeSend(event);
+            expect(sanitized).toMatchObject(expected);
+            await transport.send([{}, [[{ type: 'event' }, sanitized]]]);
+            expect(send.mock.lastCall[0][1][0][1]).toMatchObject(expected);
+            expect(JSON.stringify(send.mock.lastCall[0])).not.toContain('CANARY');
+          }
+        }
+      }
+      send.mockClear();
+      for (const [operation, failure] of [
+        ['article_load', 'ReferenceError'],
+        ['unknown', 'Error'],
+        ['application_bundle', 'Error'],
+      ]) {
+        const event = { tags: { blog_operation: operation, blog_failure: failure }, message: 'CANARY' };
+        expect(options.beforeSend(event)).toBeNull();
+        await transport.send([{}, [[{ type: 'event' }, event]]]);
+      }
+      expect(send).not.toHaveBeenCalled();
+      const count = sentry.captureMessage.mock.calls.length;
+      reportFailure('article_load', { name: 'AbortError' });
+      reportFailure('unknown', new Error('CANARY'));
+      expect(sentry.captureMessage).toHaveBeenCalledTimes(count);
+    } finally {
+      if (original === undefined) delete window.Sentry;
+      else window.Sentry = original;
+    }
   });
 
   it('refuses to initialize without a guarded transport', () => {
