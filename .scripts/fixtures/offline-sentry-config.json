@@ -1,0 +1,38 @@
+{
+  "origins": [
+    ["https://blog.example", true],
+    ["http://localhost:8080", true],
+    ["https://blog2.example:65535", true],
+    ["https://192.0.2.1", true],
+    ["https://[2001:db8::1]:8443", true],
+    ["https://BLOG.example", false],
+    ["https://blog.example/", false],
+    ["https://blog.example:99999", false],
+    ["https://blog.example:443", false],
+    ["http://localhost:080", false],
+    ["http://localhost:0", false],
+    ["https://blog.example.", false],
+    ["https://user:token@blog.example", false],
+    ["https://blog.example?example", false],
+    ["https://blog.example#example", false],
+    ["https://blog.example\n", false],
+    ["https://127.1", false],
+    ["https://[2001:0db8::1]", false],
+    ["https://[invalid]", false],
+    [12, false],
+    [null, false]
+  ],
+  "relativeAssets": [
+    [["assets/example.js"], true],
+    [[], false],
+    ["assets/example.js", false],
+    [{ "assets/example.js": true }, false],
+    [["assets/example.js", "assets/example.js"], false],
+    [["assets/example.js\n"], false],
+    [["assets/example.js?example"], false],
+    [[true], false],
+    [[null], false]
+  ],
+  "relativePathMax": 255,
+  "assetCountMax": 10000
+}
