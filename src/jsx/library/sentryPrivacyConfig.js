@@ -2,6 +2,17 @@ const assetPattern = /^\/assets\/[A-Za-z0-9_.-]+\.js$/;
 const originPattern = /^(https?):\/\/(\[[a-f0-9:]+\]|[a-z0-9.-]+)(?::[1-9][0-9]{0,4})?$/;
 const dnsPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+/** isOfflinePreviewOrigin accepts only localhost or a DNS name reserved for offline testing. */
+export const isOfflinePreviewOrigin = (origin) => {
+  try {
+    const parsed = new URL(origin);
+    return parsed.origin === origin && ['http:', 'https:'].includes(parsed.protocol) &&
+      (parsed.hostname === 'localhost' || /\.(?:example|test|invalid)$/.test(parsed.hostname));
+  } catch {
+    return false;
+  }
+};
+
 /** validatePrivacyAssets validates and snapshots the exact allowlist of deployable JavaScript paths. */
 export const validatePrivacyAssets = (input) => {
   const candidate = input?.origin;

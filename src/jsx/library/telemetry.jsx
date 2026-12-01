@@ -16,12 +16,15 @@ export const initializeOptionalTelemetry = () => {
   if (document.querySelector(`script[src="${TelemetryLoaderURL}"]`)) {
     return true;
   }
+  const diagnostics = window.__BLOG_DIAGNOSTICS_CANDIDATE__;
+  if (diagnostics && !diagnostics.arm()) return false;
   const telemetry = document.createElement('script');
   telemetry.async = true;
   telemetry.crossOrigin = 'anonymous';
   telemetry.referrerPolicy = 'no-referrer';
   telemetry.src = TelemetryLoaderURL;
   telemetry.addEventListener('load', deliverPendingReports, { once: true });
+  if (diagnostics) telemetry.addEventListener('error', diagnostics.stop, { once: true });
   document.body.append(telemetry);
   return true;
 };

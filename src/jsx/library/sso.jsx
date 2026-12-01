@@ -1,7 +1,10 @@
 'use strict';
 
 import { jwtDecode } from 'jwt-decode';
+import { hasCallbackMarkers, markerKeys } from './ssoCallbackMarkers.js';
 import { saveSession } from './session.js';
+
+export { SSOCallbackParameters } from './ssoCallbackMarkers.js';
 
 export const SSOLoginEntryURL = 'https://sso.laisky.com/';
 export const SSOCallbackURL = 'https://blog.laisky.com';
@@ -10,36 +13,9 @@ export const KvKeySSOTransaction = 'sso_code_transaction';
 export const SSOTransactionLifetime = 10 * 60 * 1000;
 const SSOLoginEntries = { sso: SSOLoginEntryURL, mcp: 'https://mcp.laisky.com/sso/login' };
 const DefaultRedirectPath = '/pages/0/';
-export const SSOCallbackParameters = [
-  'sso_token',
-  'sso_code',
-  'sso_state',
-  'sso_flow',
-  'sso_challenge',
-  'sso_challenge_method',
-  'code_verifier',
-  'sso_verifier',
-  'sso_start',
-  'sso_return',
-  'sso_issuer',
-];
 const RandomValuePattern = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 const SignInError = 'Sign-in could not be completed. Please try again.';
 
-/**
- * isSSOMarker recognizes only known protocol parameters, including ambiguous case aliases.
- *
- * @param {string} key - A query or fragment parameter name.
- * @returns {boolean} True for a reserved protocol name.
- */
-const isSSOMarker = (key) => SSOCallbackParameters.includes(key.toLowerCase());
-/**
- * markerKeys snapshots reserved names before deletion to avoid skipping duplicate entries.
- *
- * @param {URLSearchParams} parameters - The untrusted URL parameters.
- * @returns {string[]} The reserved parameter names.
- */
-const markerKeys = (parameters) => [...parameters.keys()].filter(isSSOMarker);
 /**
  * clearSSOMarkers deletes known markers and their case aliases without changing application fields.
  *
@@ -52,10 +28,7 @@ const clearSSOMarkers = (parameters) => markerKeys(parameters).forEach((key) => 
  *
  * @returns {boolean} True when any callback marker remains visible.
  */
-export const hasSSOCallbackParameters = () => {
-  const url = new URL(window.location.href);
-  return markerKeys(url.searchParams).length > 0 || markerKeys(new URLSearchParams(url.hash.slice(1))).length > 0;
-};
+export const hasSSOCallbackParameters = () => hasCallbackMarkers(window.location.href);
 /**
  * clearSSOURLMarkers removes reserved query and fragment names while preserving ordinary fragments.
  *
@@ -89,7 +62,7 @@ export const sanitizeRedirectPath = (redirectPath) => {
     return DefaultRedirectPath;
   try {
     const url = new URL(redirectPath, SSOCallbackURL);
-    if (url.origin !== SSOCallbackURL || [...url.searchParams.keys(), ...new URLSearchParams(url.hash.slice(1)).keys()].some(isSSOMarker)) {
+    if (url.origin !== SSOCallbackURL || hasCallbackMarkers(url.href)) {
       return DefaultRedirectPath;
     }
     return url.pathname + url.search + url.hash;
