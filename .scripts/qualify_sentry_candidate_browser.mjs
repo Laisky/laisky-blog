@@ -53,6 +53,7 @@ try {
     'off',
     'clean',
     'callback',
+    'nested-callback',
     'cleanup-failure',
     'parse',
     'parse-after-loader',
@@ -129,7 +130,13 @@ try {
       if (error.name === 'SyntaxError') onParse(true);
     });
     const callback = ['callback', 'cleanup-failure'].includes(scenario);
-    await page.goto(origin + (callback ? '/?sso_code=LOCAL_CALLBACK_SECRET_CANARY' : '/'), { waitUntil: 'load' });
+    const requestPath =
+      scenario === 'nested-callback'
+        ? '/#/route?sso_token=LOCAL_CALLBACK_SECRET_CANARY'
+        : callback
+          ? '/?sso_code=LOCAL_CALLBACK_SECRET_CANARY'
+          : '/';
+    await page.goto(origin + requestPath, { waitUntil: 'load' });
     if (scenario === 'cleanup-failure') {
       await page.getByRole('alert').filter({ hasText: 'Sign-in could not be completed.' }).waitFor();
       assert.equal(loaderInitiators.length, 0);

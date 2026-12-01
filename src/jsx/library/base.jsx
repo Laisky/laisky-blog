@@ -89,9 +89,11 @@ export const graphqlFetch = async (input, init) => {
  * @param {string} body - The graphql query body.
  * @param {object} vars - The graphql query variables.
  * @param {object} headers - The graphql query headers.
+ * @param {object} [options] - Optional request settings.
+ * @param {AbortSignal} [options.signal] - Cancellation for the network request.
  *
  */
-export const graphqlQuery = async (body, vars, headers) => {
+export const graphqlQuery = async (body, vars, headers, { signal } = {}) => {
   const client = new GraphQLClient(getGraphqlAPI(), {
     method: 'GET',
     fetch: graphqlFetch,
@@ -103,6 +105,7 @@ export const graphqlQuery = async (body, vars, headers) => {
     headers['Cache-Control'] = 'no-cache';
   }
 
+  if (signal) return client.request({ document: body, variables: vars, requestHeaders: headers, signal });
   return await client.request(body, vars, headers);
 };
 

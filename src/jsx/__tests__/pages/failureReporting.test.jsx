@@ -115,7 +115,7 @@ describe('failures the page handles itself', () => {
     await waitFor(() => expect(graphqlQuery).toHaveBeenCalled());
     controller.abort();
     await act(async () => fail(new TypeError('Load failed')));
-    expect(await outcome).toBeInstanceOf(TypeError);
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
     expect(window.Sentry.captureMessage).not.toHaveBeenCalled();
   });
 
