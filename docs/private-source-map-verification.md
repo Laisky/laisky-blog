@@ -63,10 +63,10 @@ Both existing loader paths were exercised using Vite-built HTML with one added s
 
 On 2026-12-01 the public blog returned HTML when requested with a browser user-agent and `Accept: text/html,application/xhtml+xml`. Its project CDN loader URL matched the URL in the built HTML. The exact loader and its public browser bundle both returned HTTP 200 from dev. The loader requested [the Sentry 7.120.4 tracing and Replay bundle](https://browser.sentry-cdn.com/7.120.4/bundle.tracing.replay.min.js), and Chromium confirmed SDK version 7.120.4. The loader defaults to nonzero tracing and both Replay sampling rates. The fixture verifies that the candidate explicitly sets all three to zero and installs neither integration.
 
-| Independently fetched file | Bytes | SHA-256 |
-| --- | ---: | --- |
-| Project loader, referenced in `index.html` | 3,101 | `268a7dd0242b59d221991472adb88c60acc8caf7f2972e2fb38573bd842cf026` |
-| Referenced public SDK bundle | 228,574 | `c64569818823dcea0e2b4d1f52e408858bd75322f3066eb7fb0bc9435d542097` |
+| Independently fetched file                 |   Bytes | SHA-256                                                            |
+| ------------------------------------------ | ------: | ------------------------------------------------------------------ |
+| Project loader, referenced in `index.html` |   3,101 | `268a7dd0242b59d221991472adb88c60acc8caf7f2972e2fb38573bd842cf026` |
+| Referenced public SDK bundle               | 228,574 | `c64569818823dcea0e2b4d1f52e408858bd75322f3066eb7fb0bc9435d542097` |
 
 To reproduce from a clean development checkout, inspect the first-party `index.html` and the live document's exact project loader script URL without copying project identifiers to logs. Save the public loader and public bundle as `loader.js` and `sdk.js` in a private directory outside the checkout. Do not save them in Git or pass a Sentry token. For this qualification the loader response bytes matched with or without a blog Referer. Then run:
 
@@ -79,7 +79,6 @@ SENTRY_CDN_FIXTURE=/private/cdn-bytes PLAYWRIGHT_MODULE=/absolute/playwright/ind
 The test rejects any changed fixture bytes, serves the exact loader, and appends instrumentation to the exact SDK response. All browser requests are fulfilled from fixtures or aborted, service workers are blocked, and Chromium's DNS resolution is disabled as a second guard. The historical official `@sentry/browser@7.120.4` package-only mode remains available via `SDK_ENTRY`; validate its published tarball integrity before running it. Neither mode sends telemetry to Sentry.
 
 A delayed-SDK negative control reproduces a module parse error before SDK initialization: the existing static startup fallback is emitted but the syntax exception is missed. The separate opt-in `sentryEarlyErrorBuffer.js` can retain a bounded number of distinct approved asset locations and static error types without raw messages or URL parameters; its caller must establish a callback-free URL before installation, stop it before SDK initialization, then flush once. This fixture intercepts the entry response to deterministically control parse failure or a successful entry, exercises the actual callback cleanup helper, preserves exactly one approved syntax location with delayed SDK, and also covers no false startup fallback, late/blocked SDK, callback parse failure, failed cleanup and duplicate loader callback invocation. The SDK code lives in a separate intercepted response and never executes before the gate. See sentryOfflineBootstrap.js for the candidate lifecycle contract; a future production loader must skip insertion if arming fails and stop the buffer on loader failure. Normal output leaves both helpers off. The public deployment's entry asset was different from the candidate build's entry asset, so sharing a loader does not establish build or release identity. This fixture qualifies initialization and client-side privacy with the actual loader bytes, not server-side handling, map-upload or a production event. Historical events remain unattributed.
-
 
 ### Default-off preview through the actual application entry
 

@@ -6,8 +6,11 @@ const dnsPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-
 export const isOfflinePreviewOrigin = (origin) => {
   try {
     const parsed = new URL(origin);
-    return parsed.origin === origin && ['http:', 'https:'].includes(parsed.protocol) &&
-      (parsed.hostname === 'localhost' || /\.(?:example|test|invalid)$/.test(parsed.hostname));
+    return (
+      parsed.origin === origin &&
+      ['http:', 'https:'].includes(parsed.protocol) &&
+      (parsed.hostname === 'localhost' || /\.(?:example|test|invalid)$/.test(parsed.hostname))
+    );
   } catch {
     return false;
   }

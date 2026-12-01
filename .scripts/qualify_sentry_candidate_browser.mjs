@@ -28,7 +28,13 @@ const receipt = {
   status: 'build-qualified-candidate',
   image_digest: 'sha256:' + 'e'.repeat(64),
   platform: 'linux/amd64',
-  config: { environment: 'staging', origin, commit: 'a'.repeat(40), build: hash(JSON.stringify(jsSet)), assets: jsSet.map(([name]) => '/' + name) },
+  config: {
+    environment: 'staging',
+    origin,
+    commit: 'a'.repeat(40),
+    build: hash(JSON.stringify(jsSet)),
+    assets: jsSet.map(([name]) => '/' + name),
+  },
 };
 const html = await renderSentryCandidate(dist, receipt);
 assert.equal(await readFile(path.join(dist, 'index.html'), 'utf8'), index);
@@ -43,7 +49,16 @@ const browser = await chromium.launch({
   args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'],
 });
 try {
-  for (const scenario of ['off', 'clean', 'callback', 'cleanup-failure', 'parse', 'parse-after-loader', 'loader-failure', 'transport-failure']) {
+  for (const scenario of [
+    'off',
+    'clean',
+    'callback',
+    'cleanup-failure',
+    'parse',
+    'parse-after-loader',
+    'loader-failure',
+    'transport-failure',
+  ]) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const envelopes = [];
     const loaderInitiators = [];
@@ -51,12 +66,18 @@ try {
     let bundleRequests = 0;
     const parseFault = ['parse', 'parse-after-loader'].includes(scenario);
     let whenLoaderReady;
-    const loaderReady = new Promise((resolve) => { whenLoaderReady = resolve; });
+    const loaderReady = new Promise((resolve) => {
+      whenLoaderReady = resolve;
+    });
     let onParse;
-    const parse = new Promise((resolve) => { onParse = resolve; });
+    const parse = new Promise((resolve) => {
+      onParse = resolve;
+    });
     if (scenario === 'cleanup-failure') {
       await context.addInitScript(() => {
-        window.history.replaceState = () => { throw new Error('Fixture cleanup failure'); };
+        window.history.replaceState = () => {
+          throw new Error('Fixture cleanup failure');
+        };
       });
     }
     await context.route('**/*', async (route) => {
@@ -72,9 +93,10 @@ try {
         bundleRequests++;
         whenLoaderReady();
         if (scenario === 'parse-after-loader') await parse;
-        const body = scenario === 'transport-failure'
-          ? Buffer.concat([sdk, Buffer.from('\nwindow.Sentry.makeFetchTransport=undefined;window.Sentry.makeXHRTransport=undefined;')])
-          : sdk;
+        const body =
+          scenario === 'transport-failure'
+            ? Buffer.concat([sdk, Buffer.from('\nwindow.Sentry.makeFetchTransport=undefined;window.Sentry.makeXHRTransport=undefined;')])
+            : sdk;
         return route.fulfill({ contentType: 'application/javascript', body });
       }
       if (url.hostname.endsWith('.ingest.us.sentry.io')) {
@@ -99,13 +121,13 @@ try {
       if (!/^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname)) return route.abort();
       const contentType = url.pathname.endsWith('.js') ? 'application/javascript' : 'text/css';
       if (scenario === 'parse-after-loader' && url.pathname === application) await loaderReady;
-      const body = parseFault && url.pathname === application
-        ? 'const broken = ;'
-        : await readFile(path.join(dist, url.pathname.slice(1)));
+      const body = parseFault && url.pathname === application ? 'const broken = ;' : await readFile(path.join(dist, url.pathname.slice(1)));
       return route.fulfill({ contentType, body });
     });
     const page = await context.newPage();
-    page.on('pageerror', (error) => { if (error.name === 'SyntaxError') onParse(true); });
+    page.on('pageerror', (error) => {
+      if (error.name === 'SyntaxError') onParse(true);
+    });
     const callback = ['callback', 'cleanup-failure'].includes(scenario);
     await page.goto(origin + (callback ? '/?sso_code=LOCAL_CALLBACK_SECRET_CANARY' : '/'), { waitUntil: 'load' });
     if (scenario === 'cleanup-failure') {
@@ -126,14 +148,19 @@ try {
         await page.evaluate(async (asset) => {
           window.Sentry.captureEvent({
             user: { id: 'LOCAL_USER_CANARY' },
-            exception: { values: [{ type: 'TypeError', stacktrace: { frames: [{ filename: window.location.origin + asset, lineno: 1, colno: 5 }] } }] },
+            exception: {
+              values: [{ type: 'TypeError', stacktrace: { frames: [{ filename: window.location.origin + asset, lineno: 1, colno: 5 }] } }],
+            },
           });
           await window.Sentry.flush(3000);
         }, application);
         assert.ok(envelopes.length > 0);
         const body = envelopes.join('\n');
-        assert.ok(body.includes(receipt.config.build) && !body.includes('LOCAL_USER_CANARY') && !body.includes('LOCAL_CALLBACK_SECRET_CANARY'));
-        const diagnosed = envelopes.flatMap((envelope) => envelope.trimEnd().split('\n').slice(2).map(JSON.parse))
+        assert.ok(
+          body.includes(receipt.config.build) && !body.includes('LOCAL_USER_CANARY') && !body.includes('LOCAL_CALLBACK_SECRET_CANARY')
+        );
+        const diagnosed = envelopes
+          .flatMap((envelope) => envelope.trimEnd().split('\n').slice(2).map(JSON.parse))
           .filter((event) => event.exception?.values?.some(({ type }) => type === 'SyntaxError'));
         assert.equal(diagnosed.length, parseFault ? 1 : 0);
         if (parseFault) {

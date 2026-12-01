@@ -11,7 +11,7 @@
  * no telemetry leaves the fixture.
  */
 import assert from 'node:assert/strict';
-import { Buffer } from "node:buffer";
+import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
@@ -139,7 +139,9 @@ const bundle = async (content) => {
   return result.output.find((output) => output.type === 'chunk').code;
 };
 const [bootstrap, sdk] = await Promise.all([bundle(bootstrapEntry), bundle(sdkFixture)]);
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium', headless: true,
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH || '/usr/bin/chromium',
+  headless: true,
   args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'],
 });
 const loaderURL = html.match(/https:\/\/js\.sentry-cdn\.com\/[a-zA-Z0-9._-]+\.min\.js/)?.[0];
@@ -230,10 +232,11 @@ try {
     await page.waitForFunction(() => Boolean(window.Sentry?.getClient?.()), undefined, { timeout: 10000 });
     assert.equal(await page.evaluate(() => window.__sdkVersion), sdkVersion);
     const options = await page.evaluate(() => {
-      const { tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, integrations } =
-        window.Sentry.getClient().getOptions();
+      const { tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, integrations } = window.Sentry.getClient().getOptions();
       return {
-        tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate,
+        tracesSampleRate,
+        replaysSessionSampleRate,
+        replaysOnErrorSampleRate,
         integrationNames: integrations.map(({ name }) => name),
       };
     });

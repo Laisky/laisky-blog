@@ -44,7 +44,8 @@ export const renderSentryCandidate = async (dist, receipt) => {
     receipt?.status !== 'build-qualified-candidate' ||
     !/^sha256:[0-9a-f]{64}$/.test(receipt?.image_digest) ||
     !/^linux\/(amd64|arm64)(\/v[0-9]+)?$/.test(receipt?.platform)
-  ) throw new Error('A qualified build receipt is required');
+  )
+    throw new Error('A qualified build receipt is required');
   const { commit, build: sha, environment, origin, assets } = receipt.config;
   const config = { commit, build: sha, environment, origin, assets };
   createOfflineSentryAdapter(config);
@@ -58,8 +59,11 @@ export const renderSentryCandidate = async (dist, receipt) => {
   const index = path.join(dist, 'index.html');
   if (!(await lstat(index)).isFile()) throw new Error('Invalid built HTML');
   const html = await readFile(index, 'utf8');
-  if (html.split(marker).length !== 2 || !html.includes('<script id="failure-reporting">') ||
-      html.indexOf(marker) > html.indexOf('<script id="failure-reporting">')) {
+  if (
+    html.split(marker).length !== 2 ||
+    !html.includes('<script id="failure-reporting">') ||
+    html.indexOf(marker) > html.indexOf('<script id="failure-reporting">')
+  ) {
     throw new Error('Expected a single candidate slot preceding the ordinary loader');
   }
   const entry = path.resolve('src/jsx/library/sentryCandidateEntry.js');
@@ -67,14 +71,20 @@ export const renderSentryCandidate = async (dist, receipt) => {
   const result = await build({
     configFile: false,
     logLevel: 'silent',
-    plugins: [{
-      name: 'blog-sentry-candidate',
-      resolveId: (id) => id === virtual ? '\0' + id : undefined,
-      load: (id) => id === '\0' + virtual
-        ? 'import { installSentryCandidate } from ' + JSON.stringify(entry) +
-          '; installSentryCandidate(window,' + JSON.stringify(config) + ');'
-        : undefined,
-    }],
+    plugins: [
+      {
+        name: 'blog-sentry-candidate',
+        resolveId: (id) => (id === virtual ? '\0' + id : undefined),
+        load: (id) =>
+          id === '\0' + virtual
+            ? 'import { installSentryCandidate } from ' +
+              JSON.stringify(entry) +
+              '; installSentryCandidate(window,' +
+              JSON.stringify(config) +
+              ');'
+            : undefined,
+      },
+    ],
     build: {
       target: 'es2018',
       write: false,
