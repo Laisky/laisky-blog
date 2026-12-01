@@ -5,19 +5,42 @@
  * SDK_ENTRY points to its esm/index.js and PLAYWRIGHT_MODULE to Playwright's entry.
  * Install the package separately with Yarn; verify the official tarball SHA-512 before use:
  * sha512-ymlNtIPG6HAKzM/JXpWVGCzCNufZNADfy+O/olZuVJW5Be1DtOFyRnBvz0LeKbmxJbXb2lX/XMhuen6PXPdoQw==
- * Browser requests are fulfilled or aborted locally; no telemetry leaves the fixture.
+ * Set SENTRY_CDN_FIXTURE instead to a directory with independently fetched and reviewed
+ * loader.js and sdk.js from the project loader and its referenced bundle. Both inputs must
+ * match the exact digests below. Browser requests are fulfilled or aborted locally;
+ * no telemetry leaves the fixture.
  */
 import assert from 'node:assert/strict';
+import { Buffer } from "node:buffer";
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, URL } from 'node:url';
 import { build } from 'vite';
 
 const sdkEntry = process.env.SDK_ENTRY;
-if (!sdkEntry || !path.isAbsolute(sdkEntry)) throw new Error('SDK_ENTRY must point to the locally installed SDK entry');
-const packageJson = JSON.parse(await readFile(path.resolve(path.dirname(sdkEntry), '../package.json'), 'utf8'));
-assert.equal(packageJson.name, '@sentry/browser');
-assert.equal(packageJson.version, '7.120.4');
+const cdnFixture = process.env.SENTRY_CDN_FIXTURE;
+const sdkVersion = '7.120.4';
+const loaderBundleURL = 'https://browser.sentry-cdn.com/7.120.4/bundle.tracing.replay.min.js';
+
+/** Read an approved fixture file and return its exact bytes only when its SHA-256 matches. */
+const readCdnFixture = async (filename, sha256) => {
+  const bytes = await readFile(path.join(cdnFixture, filename));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256, `Unexpected bytes in ${filename}`);
+  return bytes;
+};
+const cdn = cdnFixture
+  ? {
+      loader: await readCdnFixture('loader.js', '268a7dd0242b59d221991472adb88c60acc8caf7f2972e2fb38573bd842cf026'),
+      sdk: await readCdnFixture('sdk.js', 'c64569818823dcea0e2b4d1f52e408858bd75322f3066eb7fb0bc9435d542097'),
+    }
+  : null;
+if (!cdn) {
+  if (!sdkEntry || !path.isAbsolute(sdkEntry)) throw new Error('SDK_ENTRY must point to the locally installed SDK entry');
+  const packageJson = JSON.parse(await readFile(path.resolve(path.dirname(sdkEntry), '../package.json'), 'utf8'));
+  assert.equal(packageJson.name, '@sentry/browser');
+  assert.equal(packageJson.version, sdkVersion);
+}
 const browserModule = process.env.PLAYWRIGHT_MODULE;
 const { chromium } = await import(browserModule ? pathToFileURL(browserModule).href : 'playwright');
 const source = (name) => JSON.stringify(path.resolve('src/jsx/library', name));
@@ -68,7 +91,19 @@ window.addEventListener('error', (event) => {
   if (event.target?.src?.startsWith('https://js.sentry-cdn.com/')) offline.stop();
 }, true);
 `;
-const sdkFixture = `
+const sdkSetup = cdn
+  ? `
+const SDK = window.Sentry;
+window.__sdkVersion = SDK.SDK_VERSION;
+window.__initCount = 0;
+const onLoad = window.sentryOnLoad;
+window.sentryOnLoad = () => {
+  const init = SDK.init;
+  SDK.init = options => {window.__initCount += 1; init(options);};
+  onLoad();
+};
+`
+  : `
 import * as SDK from ${JSON.stringify(sdkEntry)};
 window.__sdkVersion = SDK.SDK_VERSION;
 window.__initCount = 0;
@@ -77,6 +112,8 @@ window.Sentry = {...SDK, init: options => {
   SDK.init({...options, dsn:'https://public@sentry.invalid/1'});
 }};
 window.sentryOnLoad();
+`;
+const sdkFixture = `${sdkSetup}
 window.__emit = () => SDK.captureEvent({
   message:'MESSAGE_CANARY', user:{id:'USER_CANARY', ip_address:'IP_CANARY'},
   request:{url:'https://blog.example/?token=QUERY_CANARY', headers:{Cookie:'COOKIE_CANARY'}, data:'BODY_CANARY'},
@@ -116,7 +153,17 @@ const bundle = async (content) => {
   return result.output.find((output) => output.type === 'chunk').code;
 };
 const [bootstrap, sdk] = await Promise.all([bundle(bootstrapEntry), bundle(sdkFixture)]);
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium', headless: true });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium', headless: true,
+  args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'],
+});
+const loaderURL = html.match(/https:\/\/js\.sentry-cdn\.com\/[a-zA-Z0-9._-]+\.min\.js/)?.[0];
+assert.ok(loaderURL, 'the built HTML must reference the project loader');
+
+/** Return whether this fixture route targets Sentry ingestion. */
+const isIngest = (url) => {
+  const host = new URL(url).hostname;
+  return cdn ? host.endsWith('.ingest.us.sentry.io') : host === 'sentry.invalid';
+};
 try {
   for (const scenario of ['negative', 'buffer', 'clean', 'callback', 'failed-cleanup', 'callback-parse', 'blocked-sdk']) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
@@ -130,7 +177,7 @@ try {
     await context.route('**/*', async (route) => {
       const req = route.request();
       const url = req.url();
-      if (url.startsWith('https://js.sentry-cdn.com/') || url.startsWith('https://sentry.invalid/')) {
+      if (url === loaderURL || url === loaderBundleURL || isIngest(url)) {
         calls.push({ method: req.method(), url, body: req.postData() });
       }
       const script = (body) => route.fulfill({ status: 200, contentType: 'application/javascript', body });
@@ -147,12 +194,15 @@ try {
       if (url.startsWith('https://blog.example/') && req.isNavigationRequest()) {
         return route.fulfill({ status: 200, contentType: 'text/html', body: fixtureHTML });
       }
-      if (url.startsWith('https://js.sentry-cdn.com/')) {
+      if (url === loaderURL) {
         if (scenario === 'blocked-sdk') return route.abort();
         if (malformed) await parseErrorSeen;
-        return script(sdk);
+        return script(cdn?.loader ?? sdk);
       }
-      if (url.startsWith('https://sentry.invalid/')) return route.fulfill({ status: 200, body: '{}' });
+      if (cdn && url === loaderBundleURL) {
+        return script(Buffer.concat([cdn.sdk, Buffer.from('\n' + sdk)]));
+      }
+      if (isIngest(url)) return route.fulfill({ status: 200, body: '{}' });
       return route.abort();
     });
     const page = await context.newPage();
@@ -162,7 +212,10 @@ try {
       observedParseError();
     });
     await page.goto('https://blog.example/' + (callback ? '?sso_code=TOKEN_CANARY' : ''), { waitUntil: 'load', timeout: 15000 });
-    const sdkCalls = calls.filter((c) => c.url.startsWith('https://js.sentry-cdn.com/'));
+    const sdkCalls = calls.filter((c) => c.url === loaderURL);
+    const bundleCalls = calls.filter((c) => c.url === loaderBundleURL);
+    const disabled = ['callback-parse', 'failed-cleanup', 'blocked-sdk'].includes(scenario);
+    assert.equal(bundleCalls.length, cdn && !disabled ? 1 : 0);
     if (callback) assert.equal(await page.evaluate(() => window.__armedInHead), false);
     if (malformed)
       assert.ok(
@@ -189,30 +242,39 @@ try {
     }
     assert.equal(sdkCalls.length, 1);
     await page.waitForFunction(() => Boolean(window.Sentry?.getClient?.()), undefined, { timeout: 10000 });
-    assert.equal(await page.evaluate(() => window.__sdkVersion), '7.120.4');
+    assert.equal(await page.evaluate(() => window.__sdkVersion), sdkVersion);
+    const options = await page.evaluate(() => {
+      const { tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, integrations } =
+        window.Sentry.getClient().getOptions();
+      return {
+        tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate,
+        integrationNames: integrations.map(({ name }) => name),
+      };
+    });
+    for (const key of ['tracesSampleRate', 'replaysSessionSampleRate', 'replaysOnErrorSampleRate']) {
+      assert.equal(options[key], 0);
+    }
+    for (const name of ['BrowserTracing', 'Replay']) assert.ok(!options.integrationNames.includes(name));
     await page.evaluate(async (duplicate) => {
-      if (duplicate) window.sentryOnLoad();
+      if (duplicate) window.sentryOnLoad?.();
       window.__reportHandled();
       window.__emit();
       window.__emitNonErrors();
       await window.__flush();
     }, scenario !== 'negative');
     assert.equal(await page.evaluate(() => window.__initCount), 1);
-    const envelopes = calls.filter((c) => c.url.startsWith('https://sentry.invalid/') && c.method === 'POST');
+    const envelopes = calls.filter((c) => isIngest(c.url) && c.method === 'POST');
     assert.ok(envelopes.length, `${scenario}: SDK sent no envelope to intercepted transport`);
     const body = envelopes.map((request) => request.body).join('\n');
-    const itemHeaders = body.split('\n').flatMap((line) => {
-      try {
-        const value = JSON.parse(line);
-        return typeof value?.type === 'string' ? [value.type] : [];
-      } catch {
-        return [];
+    for (const { body: envelope } of envelopes) {
+      const items = envelope.trimEnd().split('\n').slice(1).map(JSON.parse);
+      assert.ok(items.length > 0 && items.length % 2 === 0, 'expected header/payload pairs');
+      for (let i = 0; i < items.length; i += 2) {
+        assert.equal(items[i].type, 'event', 'only error-event items may leave the guarded transport');
+        assert.equal(items[i + 1].release, 'blog@' + 'a'.repeat(40) + '+sha256.' + 'b'.repeat(64));
+        assert.equal(items[i + 1].environment, 'staging');
       }
-    });
-    assert.ok(
-      itemHeaders.length > 0 && itemHeaders.every((type) => type === 'event'),
-      'only error-event items may leave the guarded transport'
-    );
+    }
     for (const canary of [
       'MESSAGE_CANARY',
       'USER_CANARY',
@@ -265,7 +327,8 @@ try {
     console.log(
       JSON.stringify({
         scenario,
-        sdk: '7.120.4',
+        sdk: sdkVersion,
+        fixture: cdn ? 'project-cdn' : 'package',
         interceptedEnvelopes: envelopes.length,
         syntaxErrorCaptured: body.includes('SyntaxError'),
         canaries: 'absent',
