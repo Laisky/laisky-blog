@@ -7,7 +7,7 @@
  * sha512-ymlNtIPG6HAKzM/JXpWVGCzCNufZNADfy+O/olZuVJW5Be1DtOFyRnBvz0LeKbmxJbXb2lX/XMhuen6PXPdoQw==
  * Set SENTRY_CDN_FIXTURE instead to a directory with independently fetched and reviewed
  * loader.js and sdk.js from the project loader and its referenced bundle. Both inputs must
- * match the exact digests below. Browser requests are fulfilled or aborted locally;
+ * match the exact digests associated with the pinned loader URL. Browser requests are fulfilled or aborted locally;
  * no telemetry leaves the fixture.
  */
 import assert from 'node:assert/strict';
@@ -16,11 +16,20 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
 import { build } from 'vite';
-import { loaderBundleURL, loadProjectCdnFixture, sdkVersion } from './sentry_cdn_fixture.mjs';
+import {
+  loaderBundleURL,
+  loadProjectCdnFixture,
+  observeProjectLoaderInsertion,
+  readPinnedProjectLoaderURL,
+  sdkVersion,
+} from './sentry_cdn_fixture.mjs';
 
+const dist = path.resolve(process.env.BLOG_DIST || 'dist');
+const html = await readFile(path.join(dist, 'index.html'), 'utf8');
 const sdkEntry = process.env.SDK_ENTRY;
 const cdnFixture = process.env.SENTRY_CDN_FIXTURE;
-const cdn = cdnFixture ? await loadProjectCdnFixture(cdnFixture) : null;
+const cdn = cdnFixture ? await loadProjectCdnFixture(cdnFixture, html) : null;
+const loaderURL = cdn?.loaderURL ?? readPinnedProjectLoaderURL(html);
 if (!cdn) {
   if (!sdkEntry || !path.isAbsolute(sdkEntry)) throw new Error('SDK_ENTRY must point to the locally installed SDK entry');
   const packageJson = JSON.parse(await readFile(path.resolve(path.dirname(sdkEntry), '../package.json'), 'utf8'));
@@ -30,8 +39,6 @@ if (!cdn) {
 const browserModule = process.env.PLAYWRIGHT_MODULE;
 const { chromium } = await import(browserModule ? pathToFileURL(browserModule).href : 'playwright');
 const source = (name) => JSON.stringify(path.resolve('src/jsx/library', name));
-const dist = path.resolve(process.env.BLOG_DIST || 'dist');
-const html = await readFile(path.join(dist, 'index.html'), 'utf8');
 const loaderTag = '<script id="failure-reporting">';
 const appPath = html.match(/<script type="module"[^>]* src="(\/assets\/[A-Za-z0-9_.-]+\.js)"/)?.[1];
 assert.ok(
@@ -144,9 +151,6 @@ const browser = await chromium.launch({
   headless: true,
   args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-background-networking'],
 });
-const loaderURL = html.match(/https:\/\/js\.sentry-cdn\.com\/[a-zA-Z0-9._-]+\.min\.js/)?.[0];
-assert.ok(loaderURL, 'the built HTML must reference the project loader');
-
 /** Return whether this fixture route targets Sentry ingestion. */
 const isIngest = (url) => {
   const host = new URL(url).hostname;
@@ -156,6 +160,7 @@ try {
   for (const scenario of ['negative', 'buffer', 'clean', 'callback', 'failed-cleanup', 'callback-parse', 'blocked-sdk']) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const calls = [];
+    await context.addInitScript(observeProjectLoaderInsertion, { loaderURL, expectedCleanURL: 'https://blog.example/' });
     const callback = ['callback', 'failed-cleanup', 'callback-parse'].includes(scenario);
     const malformed = ['negative', 'buffer', 'callback-parse'].includes(scenario);
     let observedParseError;
@@ -199,10 +204,18 @@ try {
       pageErrors.push(error.message);
       observedParseError();
     });
-    await page.goto('https://blog.example/' + (callback ? '?sso_code=TOKEN_CANARY' : ''), { waitUntil: 'load', timeout: 15000 });
+    await page.goto('https://blog.example/' + (callback ? '?sso_code' : ''), { waitUntil: 'load', timeout: 15000 });
+    if (scenario === 'callback' || scenario === 'failed-cleanup') {
+      await page.waitForFunction(() => window.__callbackDone === true, undefined, { timeout: 10000 });
+    }
+    const disabled = ['callback-parse', 'failed-cleanup', 'blocked-sdk'].includes(scenario);
+    if (scenario === 'blocked-sdk') {
+      await page.waitForFunction(() => window.__fixtureProjectLoader.loadErrors === 1, undefined, { timeout: 10000 });
+    } else if (!disabled) {
+      await page.waitForFunction(() => Boolean(window.Sentry?.getClient?.()), undefined, { timeout: 10000 });
+    }
     const sdkCalls = calls.filter((c) => c.url === loaderURL);
     const bundleCalls = calls.filter((c) => c.url === loaderBundleURL);
-    const disabled = ['callback-parse', 'failed-cleanup', 'blocked-sdk'].includes(scenario);
     assert.equal(bundleCalls.length, cdn && !disabled ? 1 : 0);
     if (callback) assert.equal(await page.evaluate(() => window.__armedInHead), false);
     if (malformed)
@@ -229,7 +242,6 @@ try {
       continue;
     }
     assert.equal(sdkCalls.length, 1);
-    await page.waitForFunction(() => Boolean(window.Sentry?.getClient?.()), undefined, { timeout: 10000 });
     assert.equal(await page.evaluate(() => window.__sdkVersion), sdkVersion);
     const options = await page.evaluate(() => {
       const { tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, integrations } = window.Sentry.getClient().getOptions();
@@ -244,13 +256,20 @@ try {
       assert.equal(options[key], 0);
     }
     for (const name of ['BrowserTracing', 'Replay']) assert.ok(!options.integrationNames.includes(name));
-    await page.evaluate(async (duplicate) => {
-      if (duplicate) window.sentryOnLoad?.();
+    if (scenario !== 'negative') {
+      assert.equal(
+        await page.evaluate(() => typeof window.__fixtureProjectLoader.firstOnLoad),
+        'function',
+        'expected a duplicate hook to test'
+      );
+      await page.evaluate(() => window.__fixtureProjectLoader.firstOnLoad.call(window));
+    }
+    await page.evaluate(async () => {
       window.__reportHandled();
       window.__emit();
       window.__emitNonErrors();
       await window.__flush();
-    }, scenario !== 'negative');
+    });
     assert.equal(await page.evaluate(() => window.__initCount), 1);
     const envelopes = calls.filter((c) => isIngest(c.url) && c.method === 'POST');
     assert.ok(envelopes.length, `${scenario}: SDK sent no envelope to intercepted transport`);

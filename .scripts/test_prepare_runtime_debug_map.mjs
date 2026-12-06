@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { SourceMapConsumer } from 'source-map-js';
 import { minify } from 'rolldown/experimental';
 import { createRuntimeDebugMap } from './prepare_runtime_debug_map.mjs';
+import { resolvePreviewOutput } from './render_sentry_candidate.mjs';
 
 const generated = 'export function sample() {\n  throw new Error("synthetic");\n}\n';
 
@@ -38,7 +39,6 @@ test('writes private output only once and rejects repository output', async (con
   context.after(() => rm(root, { recursive: true, force: true }));
   const deploy = join(root, 'deploy');
   const privateDir = join(root, 'private');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(join(deploy, 'assets'), { recursive: true });
   await mkdir(privateDir);
   const asset = join(deploy, 'assets', 'rolldown-runtime-abc.js');
@@ -52,4 +52,19 @@ test('writes private output only once and rejects repository output', async (con
   assert.equal(JSON.parse(await readFile(output, 'utf8')).file, 'rolldown-runtime-abc.js');
   await assert.rejects(run(process.execPath, [script, asset, input, output]));
   await assert.rejects(run(process.execPath, [script, asset, input, 'runtime.js.map']));
+});
+
+test('preview output resolves to a separate, existing directory', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'blog-preview-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const build = join(root, 'dist');
+  const outside = join(root, 'dist-preview');
+  const alias = join(root, 'preview');
+  await Promise.all([mkdir(build), mkdir(outside)]);
+  await symlink(outside, alias, 'junction');
+
+  const destination = join(await realpath(outside), 'index.html');
+  assert.equal(await resolvePreviewOutput(build, join(outside, 'index.html')), destination);
+  assert.equal(await resolvePreviewOutput(build, join(alias, 'index.html')), destination);
+  await assert.rejects(resolvePreviewOutput(build, join(build, 'index.html')), /outside the build tree/);
 });

@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -160,9 +161,17 @@ def verify(public, private, repository, qualified_mapless=None):
     return records
 
 
+class PrivateMapArgumentParser(argparse.ArgumentParser):
+    """Report usage errors without echoing filesystem paths or argument values."""
+
+    def error(self, _message):
+        self.print_usage(sys.stderr)
+        self.exit(2, 'Invalid arguments\n')
+
+
 def main():
     """Validate two supplied builds and print a hash-only manifest without source or credentials."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateMapArgumentParser(description=__doc__)
     parser.add_argument('deployment', type=Path)
     parser.add_argument('private_build', type=Path)
     parser.add_argument('--repository', type=Path, default=Path(__file__).resolve().parent.parent)

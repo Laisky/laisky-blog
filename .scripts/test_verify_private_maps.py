@@ -3,6 +3,8 @@
 import importlib.util
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -33,6 +35,17 @@ class VerifyPrivateMapsTest(unittest.TestCase):
     def check(self):
         """Run the verifier with the current synthetic trees."""
         return module.verify(self.public, self.private, self.repo)
+
+    def test_cli_missing_arguments_reports_static_usage_error(self):
+        """Show actionable usage without repeating arguments in the error itself."""
+        result = subprocess.run(
+            [sys.executable, str(Path(module.__file__))],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stderr.startswith('usage:'))
+        self.assertEqual(result.stderr.splitlines()[-1], 'Invalid arguments')
+        self.assertEqual(result.stdout, '')
 
     def test_matching_builds(self):
         """Accept matching scripts and return hashes without map contents."""

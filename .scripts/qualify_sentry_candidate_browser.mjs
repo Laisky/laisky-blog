@@ -6,15 +6,13 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
 import { renderSentryCandidate } from './render_sentry_candidate.mjs';
-import { loaderBundleURL, loadProjectCdnFixture } from './sentry_cdn_fixture.mjs';
+import { loaderBundleURL, loadProjectCdnFixture, observeProjectLoaderInsertion } from './sentry_cdn_fixture.mjs';
 
 const dist = path.resolve('dist');
 const index = await readFile(path.join(dist, 'index.html'), 'utf8');
-const loaderURL = index.match(/https:\/\/js\.sentry-cdn\.com\/[a-zA-Z0-9._-]+\.min\.js/)?.[0];
-assert.ok(loaderURL);
 const application = index.match(/<script type="module"[^>]* src="(\/assets\/[A-Za-z0-9_.-]+\.js)"/)?.[1];
 assert.ok(application);
-const { loader, sdk } = await loadProjectCdnFixture(process.env.SENTRY_CDN_FIXTURE);
+const { loaderURL, loader, sdk } = await loadProjectCdnFixture(process.env.SENTRY_CDN_FIXTURE, index);
 const chromiumEntry = process.env.PLAYWRIGHT_MODULE;
 const { chromium } = await import(chromiumEntry ? pathToFileURL(chromiumEntry).href : 'playwright');
 const origin = 'https://blog.example';
@@ -62,7 +60,11 @@ try {
   ]) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const envelopes = [];
-    const loaderInitiators = [];
+    let loaderRequests = 0;
+    const callback = ['callback', 'cleanup-failure'].includes(scenario);
+    const cleanPath = scenario === 'nested-callback' ? '/#view=compact' : callback ? '/?view=compact' : '/';
+    const requestPath = scenario === 'nested-callback' ? cleanPath + '&/route?sso_token' : callback ? cleanPath + '&sso_code' : cleanPath;
+    await context.addInitScript(observeProjectLoaderInsertion, { loaderURL, expectedCleanURL: origin + cleanPath });
     let projectPosts = 0;
     let bundleRequests = 0;
     const parseFault = ['parse', 'parse-after-loader'].includes(scenario);
@@ -85,7 +87,7 @@ try {
       const request = route.request();
       const url = new URL(request.url());
       if (url.href === loaderURL) {
-        loaderInitiators.push(request.frame().url());
+        loaderRequests++;
         if (scenario === 'loader-failure') return route.abort();
         if (scenario === 'parse') await parse;
         return route.fulfill({ contentType: 'application/javascript', body: loader });
@@ -129,21 +131,16 @@ try {
     page.on('pageerror', (error) => {
       if (error.name === 'SyntaxError') onParse(true);
     });
-    const callback = ['callback', 'cleanup-failure'].includes(scenario);
-    const requestPath =
-      scenario === 'nested-callback'
-        ? '/#/route?sso_token=LOCAL_CALLBACK_SECRET_CANARY'
-        : callback
-          ? '/?sso_code=LOCAL_CALLBACK_SECRET_CANARY'
-          : '/';
     await page.goto(origin + requestPath, { waitUntil: 'load' });
     if (scenario === 'cleanup-failure') {
       await page.getByRole('alert').filter({ hasText: 'Sign-in could not be completed.' }).waitFor();
-      assert.equal(loaderInitiators.length, 0);
+      assert.equal(loaderRequests, 0);
       assert.equal(bundleRequests, 0);
     } else if (scenario === 'loader-failure') {
+      await page.waitForFunction(() => window.__BLOG_APP_STARTED__ && window.__fixtureProjectLoader.loadErrors === 1);
+      assert.equal(loaderRequests, 1);
+      assert.equal(await page.evaluate(() => window.__BLOG_DIAGNOSTICS_CANDIDATE__.arm()), false);
       assert.equal(bundleRequests, 0);
-      await page.waitForFunction(() => window.__BLOG_APP_STARTED__);
     } else if (scenario === 'transport-failure') {
       await page.waitForFunction(() => window.SENTRY_SDK_SOURCE === 'loader' && window.sentryOnLoad === undefined);
       assert.equal(await page.evaluate(() => Boolean(window.Sentry?.getClient?.())), false, 'guard must suppress default SDK init');
@@ -163,9 +160,7 @@ try {
         }, application);
         assert.ok(envelopes.length > 0);
         const body = envelopes.join('\n');
-        assert.ok(
-          body.includes(receipt.config.build) && !body.includes('LOCAL_USER_CANARY') && !body.includes('LOCAL_CALLBACK_SECRET_CANARY')
-        );
+        assert.ok(body.includes(receipt.config.build) && !body.includes('LOCAL_USER_CANARY'));
         const diagnosed = envelopes
           .flatMap((envelope) => envelope.trimEnd().split('\n').slice(2).map(JSON.parse))
           .filter((event) => event.exception?.values?.some(({ type }) => type === 'SyntaxError'));
@@ -182,9 +177,12 @@ try {
       }
     }
     if (scenario !== 'off') assert.equal(projectPosts, 0, 'preview never uses the project ingestion endpoint');
-    for (const from of loaderInitiators) {
-      if (from.startsWith(origin)) assert.ok(!from.includes('LOCAL_CALLBACK_SECRET_CANARY'), 'loader must wait for callback cleanup');
-    }
+    assert.equal(loaderRequests, scenario === 'cleanup-failure' ? 0 : 1, 'expected first-stage loader request count');
+    assert.deepEqual(
+      await page.evaluate(() => window.__fixtureProjectLoader.cleanAtInsertion),
+      scenario === 'cleanup-failure' ? [] : [true],
+      'loader insertion must be observed after cleanup'
+    );
     console.log(scenario + ' passed');
     await context.close();
   }

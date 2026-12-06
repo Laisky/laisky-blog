@@ -1,6 +1,6 @@
 /* global process, console */
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'vite';
@@ -99,6 +99,16 @@ export const renderSentryCandidate = async (dist, receipt) => {
   return html.replace(marker, () => enable + '<script>' + code + '</script>');
 };
 
+/** resolvePreviewOutput keeps the preview outside the served build, even when its parent is an alias. */
+export const resolvePreviewOutput = async (dist, output) => {
+  const [buildRoot, outputParent] = await Promise.all([realpath(dist), realpath(path.dirname(output))]);
+  const relative = path.relative(buildRoot, outputParent);
+  if (!relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) {
+    throw new Error('Preview output must be outside the build tree');
+  }
+  return path.join(outputParent, path.basename(output));
+};
+
 /** main renders a separate, new file; no in-place modification or production activation is supported. */
 const main = async () => {
   const [, , dist, configuration, output] = process.argv;
@@ -108,7 +118,8 @@ const main = async () => {
   const metadata = await lstat(configuration);
   if (!metadata.isFile() || metadata.size > 3000000) throw new Error('Invalid candidate configuration file');
   const receipt = JSON.parse(await readFile(configuration, 'utf8'));
-  await writeFile(output, await renderSentryCandidate(dist, receipt), { flag: 'wx', mode: 0o600 });
+  const html = await renderSentryCandidate(dist, receipt);
+  await writeFile(await resolvePreviewOutput(dist, output), html, { flag: 'wx', mode: 0o600 });
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

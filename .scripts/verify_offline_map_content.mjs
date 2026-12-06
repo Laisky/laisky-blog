@@ -44,11 +44,12 @@ const hasOriginalMapping = ({ path, generatedPath }) => {
   let original = false;
   const sourceMap = JSON.parse(readFileSync(path, 'utf8'));
   // A flat segment must contain exactly 1, 4 or 5 terminated VLQ fields.
-  // The consumer handles decoding and resolves the source and name indexes.
+  // Limit each field to six base-32 digits before the consumer uses 32-bit shifts.
+  // The consumer resolves the source and name indexes after validation.
   for (const line of sourceMap.mappings.split(';')) {
     if (!line) continue;
     for (const segment of line.split(',')) {
-      if (!/^[g-z0-9+/]*[A-Za-f](?:(?:[g-z0-9+/]*[A-Za-f]){3,4})?$/.test(segment)) return false;
+      if (!/^[g-z0-9+/]{0,5}[A-Za-f](?:(?:[g-z0-9+/]{0,5}[A-Za-f]){3,4})?$/.test(segment)) return false;
     }
   }
   const map = new SourceMapConsumer(sourceMap);
