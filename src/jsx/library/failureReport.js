@@ -1,19 +1,8 @@
-const ReportedOperations = new Set(['article_list', 'article_load', 'browser_storage', 'language_preferences', 'storage_subscriber']);
-const ReportedErrorNames = new Set(['Error', 'RangeError', 'SyntaxError', 'TimeoutError', 'TypeError']);
+import { classifyHandledFailure, handledDiagnostic, HandledOperations } from './failureDiagnosticPolicy.js';
+
 const TelemetryScriptSelector = 'script[src*="js.sentry-cdn.com"]';
 const MaxPendingReports = 8;
 const pendingReports = [];
-
-/**
- * failureType reduces an error to a static label without reading its message, which may embed requests or responses.
- *
- * @param {unknown} error - The failure that reached the owning boundary.
- * @returns {string} An allowlisted error category.
- */
-const failureType = (error) => {
-  if (error?.response) return 'ClientError';
-  return ReportedErrorNames.has(error?.name) ? error.name : 'Other';
-};
 
 /**
  * deliverPendingReports sends reports that were held until the SDK loaded. A report the SDK refuses is dropped rather
@@ -43,12 +32,9 @@ export const deliverPendingReports = () => {
  */
 export const reportFailure = (operation, error, level = 'error') => {
   try {
-    if (error?.name === 'AbortError' || !ReportedOperations.has(operation)) return;
-    const failure = failureType(error);
-    const report = [
-      `${operation} failed (${failure})`,
-      { level, tags: { blog_operation: operation, blog_failure: failure }, fingerprint: ['blog-failure', operation, failure] },
-    ];
+    if (error?.name === 'AbortError' || !HandledOperations.includes(operation)) return;
+    const { message, ...diagnostic } = handledDiagnostic(operation, classifyHandledFailure(error));
+    const report = [message, { level, ...diagnostic }];
     if (window.Sentry?.captureMessage) {
       window.Sentry.captureMessage(...report);
     } else if (pendingReports.length < MaxPendingReports) {

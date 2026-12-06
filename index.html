@@ -29,6 +29,7 @@
     <link rel="api-catalog" type="application/linkset+json" href="/.well-known/api-catalog" />
     <link rel="agent-skills" type="application/json" href="/.well-known/agent-skills/index.json" />
     <link rel="mcp-server-card" type="application/json" href="/.well-known/mcp/server-card.json" />
+    <!-- blog-diagnostics-candidate -->
     <script id="failure-reporting">
       // Error reporting starts here, not in the bundle, so a bundle that fails to load or parse can still be reported.
       (() => {
@@ -65,11 +66,14 @@
         // A sign-in callback stays out of reach of the SDK; the bundle loads it after cleaning the URL.
         if (isCallback) return;
 
+        const diagnostics = window.__BLOG_DIAGNOSTICS_CANDIDATE__;
+        if (diagnostics && !diagnostics.arm()) return;
         const telemetry = document.createElement('script');
         telemetry.async = true;
         telemetry.crossOrigin = 'anonymous';
         telemetry.referrerPolicy = 'no-referrer';
         telemetry.src = 'https://js.sentry-cdn.com/0a5aa56db9cb55dc305a90b5ec8a5c51.min.js';
+        if (diagnostics) telemetry.addEventListener('error', diagnostics.stop, { once: true });
         document.head.append(telemetry);
 
         // Module scripts run before the load event, so an unset flag means the bundle failed or never ran.
