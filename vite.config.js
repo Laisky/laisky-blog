@@ -20,8 +20,29 @@ export const resolveAliases = [
   { find: /^@laisky\/js-utils$/, replacement: '@laisky/js-utils/dist/index.esm.js' },
 ];
 
+const compileHint = '//# allFunctionsCalledOnLoad';
+const isBlogEntry = (chunk) => chunk.isEntry && chunk.name === 'index';
+
+const blogCompileHint = {
+  name: 'blog:startup-compile-hint',
+  // Production has no source maps; keep diagnostic builds unchanged.
+  apply: (config, { command, mode }) => command === 'build' && mode === 'production' && !config.build?.sourcemap,
+  augmentChunkHash: (chunk) => (isBlogEntry(chunk) ? compileHint : undefined),
+  generateBundle: {
+    order: 'post',
+    handler(_output, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type === 'chunk' && isBlogEntry(chunk)) {
+          // Vite adds preload code late. The hint must precede any JavaScript.
+          chunk.code = compileHint + '\n' + chunk.code;
+        }
+      }
+    },
+  },
+};
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), blogCompileHint],
   define: { global: 'window' },
   resolve: {
     alias: resolveAliases,
