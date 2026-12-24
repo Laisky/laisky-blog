@@ -1,6 +1,9 @@
 export const HandledOperations = Object.freeze([
   'article_list',
   'article_load',
+  'sidebar_categories',
+  'sidebar_tags',
+  'category_posts',
   'browser_storage',
   'language_preferences',
   'storage_subscriber',

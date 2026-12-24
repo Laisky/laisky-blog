@@ -14,6 +14,7 @@ IMAGE = "ppcelery/laisky-blog-v2"
 PROJECT = "vps"
 SERVICE = "blog-v2"
 DIRECTORY = pathlib.Path("/home/laisky/repo/VPS")
+WRAPPER = DIRECTORY / "scripts/vps-compose"
 PUBLIC = "https://blog.laisky.com"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 ASSET = re.compile(r'<script\b[^>]*\bsrc=["\'](/assets/index-[A-Za-z0-9_-]+\.js)["\']')
@@ -65,6 +66,8 @@ def command(arguments, timeout=10):
         "compose": "Compose rollout" if "up" in arguments else "Compose plugin availability check",
         "exec": "Container Nginx validation" if executable == "nginx" else "Container HTTP verification" if executable == "wget" else "Container asset read",
     }.get(arguments[1], "Docker command")
+    if pathlib.Path(arguments[0]).name == "vps-compose":
+        operation = "1Password-aware Compose rollout"
     try:
         result = subprocess.run(arguments, capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -147,7 +150,9 @@ class Deployment:
         return container, state[0]
 
     def compose(self, *arguments):
-        """compose builds commands using the existing project identity and one temporary override."""
+        """compose uses the host credential wrapper when installed, with legacy support for unmigrated hosts."""
+        if WRAPPER.exists():
+            return [str(WRAPPER), "b1", "-f", str(self.override), *arguments]
         return [
             "docker", "compose", "--project-name", PROJECT, "--project-directory", str(DIRECTORY),
             "-f", str(DIRECTORY / "b1-docker-compose.yml"), "-f", str(self.override), *arguments,

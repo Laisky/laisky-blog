@@ -1,25 +1,28 @@
 'use strict';
 
 import { gql } from 'graphql-request';
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Tag } from 'lucide-react';
 import { graphqlQuery } from '../library/base';
+import { usePublicNavigationData } from '../library/usePublicNavigationData.js';
+
+const loadTags = async (signal) => {
+  const response = await graphqlQuery(
+    gql`
+      query {
+        BlogTags
+      }
+    `,
+    undefined,
+    undefined,
+    { signal }
+  );
+  if (!Array.isArray(response?.BlogTags)) throw new Error('Invalid sidebar tags response');
+  return response.BlogTags;
+};
 
 export const Tags = () => {
-  const [tags, setTags] = useState([]);
-
-  useEffect(() => {
-    (async () => {
-      const gqBody = gql`
-        query {
-          BlogTags
-        }
-      `;
-
-      const resp = await graphqlQuery(gqBody);
-      setTags(resp.BlogTags);
-    })();
-  }, []);
+  const { data: tags, failed, retry } = usePublicNavigationData(loadTags, 'sidebar_tags');
 
   const getTagClickHandler = (tag) => async (evt) => {
     evt.preventDefault();
@@ -43,6 +46,11 @@ export const Tags = () => {
               {tag}
             </span>
           ))}
+        {failed && (
+          <button type="button" onClick={retry}>
+            Retry loading tags
+          </button>
+        )}
       </div>
     </section>
   );

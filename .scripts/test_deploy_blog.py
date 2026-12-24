@@ -174,6 +174,43 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(pathlib.Path(up[up.index("-f", up.index("-f") + 1) + 1]).exists())
         self.assertEqual(len(fake.public_reads), 2)
 
+    def test_migrated_host_uses_vault_wrapper_for_rollout_and_rollback(self):
+        """Reproduce missing Compose environment without allowing a raw invocation."""
+        for fail in [False, True]:
+            with self.subTest(partial_failure=fail), tempfile.TemporaryDirectory() as directory:
+                wrapper = pathlib.Path(directory) / "vps-compose"
+                wrapper.write_text("#!/bin/sh\nexit 0\n")
+                wrapper.chmod(0o755)
+                fake = FakeDocker()
+                fake.partial_up_failure = fail
+                original = fake.run
+                selected = []
+
+                def require_resolved_environment(arguments, timeout=10):
+                    if "up" not in arguments:
+                        return original(arguments, timeout)
+                    self.assertEqual(arguments[:2], [str(wrapper), "b1"], "raw Compose cannot resolve the Go Ramjet credential manifest")
+                    self.assertEqual(arguments[2], "-f")
+                    selected.append(arguments)
+                    # The vault wrapper resolves the host manifest and prepends its base Compose file.
+                    return original(["docker", "compose", "-f", str(DIRECTORY / "b1-docker-compose.yml"), *arguments[2:]], timeout)
+
+                with mock.patch("deploy_blog.DIRECTORY", pathlib.Path(directory)), mock.patch("deploy_blog.WRAPPER", wrapper, create=True):
+                    # Keep the container's registered project location consistent with this fixture.
+                    fake.labels["com.docker.compose.project.working_dir"] = directory
+                    fake.run = require_resolved_environment
+                    if fail:
+                        with self.assertRaisesRegex(DeploymentError, "prior immutable image was restored"):
+                            fake.deploy()
+                        self.assertEqual(fake.current, PRIOR)
+                        self.assertEqual(len(selected), 2)
+                    else:
+                        fake.deploy()
+                        self.assertEqual(fake.current, CANDIDATE)
+                        self.assertEqual(len(selected), 1)
+                    for args in selected:
+                        self.assertEqual(args[args.index("up"):], ["up", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "-d", SERVICE])
+
     def test_rollout_and_acceptance_failures_restore_prior_immutable_image(self):
         """test_rollout_and_acceptance_failures_restore_prior_immutable_image keeps each failed release nonzero."""
         for flag in ["fail_up", "partial_up_failure", "fail_nginx", "mismatch", "stale_public", "corrupt_bundle"]:
