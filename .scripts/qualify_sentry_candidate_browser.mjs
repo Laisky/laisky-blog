@@ -173,7 +173,13 @@ try {
         }
       } else {
         assert.equal(envelopes.length, 0);
-        assert.equal(await page.evaluate(() => window.Sentry.getClient().getOptions().replaysSessionSampleRate), 0.1);
+        assert.deepEqual(
+          await page.evaluate(() => {
+            const options = window.Sentry.getClient().getOptions();
+            return [options.replaysSessionSampleRate, options.replaysOnErrorSampleRate, options.tracesSampleRate];
+          }),
+          [0, 1, 1]
+        );
       }
     }
     if (scenario !== 'off') assert.equal(projectPosts, 0, 'preview never uses the project ingestion endpoint');

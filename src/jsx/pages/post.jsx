@@ -48,7 +48,7 @@ const validCurrentPost = (post) =>
  * @param {Object} params - Route params containing name
  * @returns {Promise<Object>} Post object
  */
-export const loader = async ({ params, language = null }) => {
+export const loader = async ({ params, language = null, signal }) => {
   language = language || (await getUserLanguage());
   const cacheKey = KvKeyPrefixCache + (await jsutils.SHA256(`post:${language}:${params.name}`));
   if (!isForce()) {
@@ -84,7 +84,7 @@ export const loader = async ({ params, language = null }) => {
         }
     `;
 
-  const resp = await graphqlQuery(gqBody, { name: params.name });
+  const resp = await graphqlQuery(gqBody, { name: params.name }, undefined, { signal, retryPublicArticle: true });
   if (!Array.isArray(resp?.BlogPosts)) throw new Error('Invalid article response');
   const result = resp.BlogPosts[0];
   if (!result) return null;
@@ -243,12 +243,13 @@ export const Post = ({ isHistory }) => {
         const selectedLanguage = await getUserLanguage();
         if (cancelled) return;
         currentLanguage.current = selectedLanguage;
-        return (isHistory ? historyLoader : loader)({ params, language: selectedLanguage });
+        return (isHistory ? historyLoader : loader)({ params, language: selectedLanguage, signal: controller.signal });
       };
       let post;
       try {
         post = await runAsyncWork(loadSelectedPost, { signal: controller.signal });
       } catch (error) {
+        if (error?.name === 'TimeoutError') controller.abort();
         // A denied archive is an expected answer. Every other failure is reported below.
         if (!isHistory || !isHistoryDenial(error)) throw error;
       }

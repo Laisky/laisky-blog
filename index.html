@@ -63,11 +63,18 @@
             const queryStart = segment.indexOf('?');
             return showsCallbackParameter(segment) || (queryStart >= 0 && showsCallbackParameter(segment.slice(queryStart + 1)));
           });
+        // Sentry's loader merges init overrides with the project's DSN, tracing, and error-replay settings.
+        // Both loader entry points opt out of replay recording for ordinary sessions.
+        window.__BLOG_PREPARE_SENTRY_LOADER__ = () => {
+          if (window.sentryOnLoad) return;
+          window.sentryOnLoad = () => window.Sentry.init({ replaysSessionSampleRate: 0 });
+        };
         // A sign-in callback stays out of reach of the SDK; the bundle loads it after cleaning the URL.
         if (isCallback) return;
 
         const diagnostics = window.__BLOG_DIAGNOSTICS_CANDIDATE__;
         if (diagnostics && !diagnostics.arm()) return;
+        if (!diagnostics) window.__BLOG_PREPARE_SENTRY_LOADER__();
         const telemetry = document.createElement('script');
         telemetry.async = true;
         telemetry.crossOrigin = 'anonymous';
