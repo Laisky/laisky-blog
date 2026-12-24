@@ -49,7 +49,7 @@ jobs:
             set -euo pipefail
             test "$(node --version)" = 'v22.22.3'
             test "$(yarn --version)" = '1.22.22'
-            node --test .scripts/test_fast_ci.mjs .scripts/test_circleci_base.mjs .scripts/test_blog_regressions.mjs .scripts/test_dependency_repair.mjs
+            node --test .scripts/test_fast_ci.mjs .scripts/test_circleci_base.mjs .scripts/test_blog_regressions.mjs .scripts/test_dependency_repair.mjs .scripts/test_public_article_transport.mjs .scripts/test_sentry_sampling.mjs
             python3 -m unittest discover -s .scripts -p test_deploy_blog.py -v
             python3 -m unittest discover -s .scripts -p test_circleci_checkout.py -v
       - run:

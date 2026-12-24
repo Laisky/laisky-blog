@@ -18,6 +18,7 @@ export const initializeOptionalTelemetry = () => {
   }
   const diagnostics = window.__BLOG_DIAGNOSTICS_CANDIDATE__;
   if (diagnostics && !diagnostics.arm()) return false;
+  if (!diagnostics) window.__BLOG_PREPARE_SENTRY_LOADER__?.();
   const telemetry = document.createElement('script');
   telemetry.async = true;
   telemetry.crossOrigin = 'anonymous';

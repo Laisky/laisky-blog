@@ -1,5 +1,6 @@
 'use strict';
 
+import { fetchPublicArticle } from './publicArticleTransport.js';
 import { GraphQLClient } from 'graphql-request';
 import { kvGet, kvSet } from './storage.js';
 
@@ -91,12 +92,15 @@ export const graphqlFetch = async (input, init) => {
  * @param {object} headers - The graphql query headers.
  * @param {object} [options] - Optional request settings.
  * @param {AbortSignal} [options.signal] - Cancellation for the network request.
+ * @param {boolean} [options.retryPublicArticle] - Allow one transport retry for a known public article read.
  *
  */
-export const graphqlQuery = async (body, vars, headers, { signal } = {}) => {
+export const graphqlQuery = async (body, vars, headers, { signal, retryPublicArticle = false } = {}) => {
   const client = new GraphQLClient(getGraphqlAPI(), {
     method: 'GET',
-    fetch: graphqlFetch,
+    fetch: retryPublicArticle
+      ? async (input, init) => normalizeGraphqlResponseContentType(await fetchPublicArticle(input, init))
+      : graphqlFetch,
   });
 
   if (isForce()) {

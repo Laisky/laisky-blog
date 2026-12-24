@@ -88,7 +88,7 @@ function loadPostInfo(context) {
         `,
         undefined,
         context.headers,
-        { signal }
+        { signal, retryPublicArticle: true }
       );
       return response?.BlogPostInfo?.total;
     },
@@ -114,7 +114,7 @@ function loadPage(nPage, context) {
     `,
         undefined,
         context.headers,
-        { signal }
+        { signal, retryPublicArticle: true }
       );
       return response?.BlogPosts;
     },
