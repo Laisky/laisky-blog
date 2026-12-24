@@ -22,10 +22,11 @@ import { usePublicNavigationData } from '../library/usePublicNavigationData.js';
 import { useKvChange } from '../library/useKvChange.js';
 
 export const loader = async ({ params, signal }) => {
-  const cacheKey = KvKeyPrefixCache + (await jsutils.SHA256(`categories:${await getUserLanguage()}:${params.category}`));
+  const language = await getUserLanguage();
+  const cacheKey = KvKeyPrefixCache + (await jsutils.SHA256(`categories:${language}:${params.category}`));
   if (!isForce()) {
     const cacheData = await getCache(cacheKey);
-    if (cacheData) {
+    if (Array.isArray(cacheData?.postsData)) {
       return cacheData;
     }
   }
@@ -35,7 +36,7 @@ export const loader = async ({ params, signal }) => {
     gqBody = gql`
             query {
                 BlogPosts(
-                    language: ${await getUserLanguage()}
+                    language: ${language}
                     page: {
                         page: 0
                         size: 200
@@ -52,7 +53,7 @@ export const loader = async ({ params, signal }) => {
             query {
                 BlogPosts(
                     category_url: "${params.category}"
-                    language: ${await getUserLanguage()}
+                    language: ${language}
                     page: {
                         page: 0
                         size: 200
@@ -67,6 +68,7 @@ export const loader = async ({ params, signal }) => {
   }
 
   const resp = await graphqlQuery(gqBody, undefined, undefined, { signal });
+  if (!Array.isArray(resp?.BlogPosts)) throw new Error('Invalid category response');
   const result = {
     postsData: resp.BlogPosts,
   };
@@ -82,7 +84,6 @@ export const Categories = () => {
   const loadPosts = useCallback(
     async (signal) => {
       const result = await loader({ params: { category }, signal });
-      if (!Array.isArray(result?.postsData)) throw new Error('Invalid category response');
       return result.postsData;
     },
     [category]
@@ -147,3 +148,5 @@ export const Categories = () => {
     </div>
   );
 };
+
+export const categoryRoute = { path: 'categories/:category', element: <Categories /> };

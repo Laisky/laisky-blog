@@ -7,7 +7,7 @@ import '../scss/main.scss';
 import { bootstrapApplication } from './library/bootstrap';
 import { About } from './pages/about';
 import { App } from './pages/app';
-import { Categories, loader as categoriesLoader } from './pages/categories';
+import { categoryRoute } from './pages/categories';
 import { PostEdit } from './pages/edit';
 import { Manage } from './pages/manage';
 import NotFound from './pages/notfound';
@@ -62,11 +62,7 @@ const mountApplication = () => {
           path: 'about/',
           element: <Navigate to="/about/site/" replace />,
         },
-        {
-          path: 'categories/:category',
-          element: <Categories />,
-          loader: categoriesLoader,
-        },
+        categoryRoute,
         {
           path: '*',
           element: <NotFound />,

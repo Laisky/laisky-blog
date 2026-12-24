@@ -4,32 +4,32 @@ import { reportFailure } from './failureReport.js';
 
 /** Own public navigation reads, with bounded work, visible failure and cancellation on unmount. */
 export function usePublicNavigationData(load, operation, level = 'warning') {
-  const [data, setData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
+    const controller = new globalThis.AbortController();
     let active = true;
-    setLoading(true);
-    setFailed(false);
     runAsyncWork(() => load(controller.signal), { signal: controller.signal })
       .then((value) => {
-        if (active) setData(value);
+        if (active) setResult({ load, attempt, data: value, failed: false });
       })
       .catch((error) => {
         if (!active || controller.signal.aborted) return;
         controller.abort();
-        setFailed(true);
+        setResult((previous) => ({ load, attempt, data: previous?.load === load ? previous.data : [], failed: true }));
         reportFailure(operation, error, level);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
     return () => {
       active = false;
       controller.abort();
     };
   }, [attempt, load, operation, level]);
-  return { data, loading, failed, retry: () => setAttempt((value) => value + 1) };
+  const sameLoad = result?.load === load;
+  const current = sameLoad && result.attempt === attempt;
+  return {
+    data: sameLoad ? result.data : [],
+    loading: !current,
+    failed: current && result.failed,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }
